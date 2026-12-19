@@ -379,39 +379,49 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+async function showLargeTextPopup(title, text) {
+  const box = document.createElement("div");
+  box.style.cssText =
+    "text-align:left; white-space:pre-wrap; word-break:break-word; font-size:14px; line-height:1.7; padding:6px 2px;";
+  box.textContent = text || "(비어 있음)";
+  await callGenericPopup(box, POPUP_TYPE.TEXT, title, {
+    wide: true,
+    large: true,
+    allowVerticalScrolling: true,
+    okButton: "닫기",
+  });
+}
+
 async function openSommelierModal() {
   if (isModalOpen) return;
-  const current = getCurrentCharacter();
-  if (!current) {
-    toastr.info("먼저 캐릭터를 하나 선택해 주세요!");
+  if (!Array.isArray(characters) || characters.length === 0) {
+    toastr.info("등록된 캐릭터가 없습니다! 먼저 캐릭터를 추가해 주세요.");
     return;
   }
 
   isModalOpen = true;
   try {
-    const { chid, char } = current;
     const s = getSettings();
-    const fields = getCharacterFieldsText(char);
-    const greetings = [
-      fields.first,
-      ...(Array.isArray(char?.data?.alternate_greetings) ? char.data.alternate_greetings : []),
-    ].filter((g) => typeof g === "string" && g.trim().length > 0);
-
-    const avatarSrc = getThumbnailUrl("avatar", char.avatar);
-    const worldName = char?.data?.extensions?.world || (char?.data?.character_book ? "내장 로어북" : "없음");
+    let selectedChid =
+      Number.isInteger(Number(this_chid)) && Number(this_chid) >= 0 && characters[Number(this_chid)]
+        ? Number(this_chid)
+        : 0;
 
     const wrapper = document.createElement("div");
     wrapper.className = "csom_modal";
     wrapper.innerHTML = `
       <div class="csom_modal_header">
-        <div class="csom_char_badge">
-          <img class="csom_char_avatar" src="${escapeHtml(avatarSrc)}" alt="" />
-          <div class="csom_char_meta">
-            <div class="csom_char_name">🍷 ${escapeHtml(char.name)}</div>
-            <div class="csom_char_sub">
+        <div class="csom_char_badge" style="flex:1 1 260px;">
+          <img id="csom_header_avatar" class="csom_char_avatar" src="" alt="" />
+          <div class="csom_char_meta" style="flex:1; min-width:0;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <select id="csom_char_select" class="text_pole" style="margin:0; flex:1 1 160px; max-width:280px; font-weight:700;"></select>
+              <button id="csom_switch_char_btn" type="button" class="menu_button csom_mini_btn" title="이 캐릭터 채팅방으로 이동">💬 채팅 열기</button>
+            </div>
+            <div class="csom_char_sub" style="margin-top:4px;">
               <span id="csom_token_badge">토큰 계산 중...</span>
-              <span>· 로어북: ${escapeHtml(worldName)}</span>
-              <span>· 오프닝 ${greetings.length}개</span>
+              <span id="csom_lore_badge">· 로어북: 없음</span>
+              <span id="csom_greet_badge">· 오프닝 0개</span>
             </div>
           </div>
         </div>
@@ -419,9 +429,74 @@ async function openSommelierModal() {
           <select id="csom_modal_profile" class="text_pole"></select>
         </div>
       </div>
+      <div id="csom_dynamic_body" style="display:flex; flex-direction:column; gap:12px;"></div>
+    `;
 
+    // Populate character dropdown (sorted alphabetically, keeping original chid)
+    const charSelect = wrapper.querySelector("#csom_char_select");
+    const sortedChars = characters
+      .map((c, idx) => ({ c, idx }))
+      .filter((x) => x.c && x.c.name)
+      .sort((a, b) => a.c.name.localeCompare(b.c.name, "ko"));
+    for (const { c, idx } of sortedChars) {
+      const opt = document.createElement("option");
+      opt.value = String(idx);
+      opt.textContent = `🍷 ${c.name}`;
+      if (idx === selectedChid) opt.selected = true;
+      charSelect.appendChild(opt);
+    }
+
+    const switchCharBtn = wrapper.querySelector("#csom_switch_char_btn");
+    switchCharBtn.addEventListener("click", async () => {
+      await selectCharacterById(selectedChid);
+      toastr.success(`'${characters[selectedChid]?.name}' 채팅방으로 이동했어요!`);
+    });
+
+    // Profile select sync
+    const modalProfile = wrapper.querySelector("#csom_modal_profile");
+    populateProfileSelect(modalProfile);
+    modalProfile.addEventListener("change", () => {
+      s.profileId = modalProfile.value;
+      saveSettings();
+      const drawerSel = document.getElementById("csom_profile");
+      if (drawerSel) drawerSel.value = s.profileId;
+    });
+
+    const dynamicBody = wrapper.querySelector("#csom_dynamic_body");
+
+    const renderCharacterContent = (chid) => {
+      selectedChid = chid;
+      const char = characters[chid];
+      if (!char) return;
+
+      const fields = getCharacterFieldsText(char);
+      const greetings = [
+        fields.first,
+        ...(Array.isArray(char?.data?.alternate_greetings) ? char.data.alternate_greetings : []),
+      ].filter((g) => typeof g === "string" && g.trim().length > 0);
+
+      const avatarSrc = getThumbnailUrl("avatar", char.avatar);
+      const worldName =
+        char?.data?.extensions?.world || (char?.data?.character_book ? "내장 로어북" : "없음");
+
+      wrapper.querySelector("#csom_header_avatar").src = avatarSrc;
+      wrapper.querySelector("#csom_token_badge").textContent = "토큰 계산 중...";
+      wrapper.querySelector("#csom_lore_badge").textContent = `· 로어북: ${worldName}`;
+      wrapper.querySelector("#csom_greet_badge").textContent = `· 오프닝 ${greetings.length}개`;
+      switchCharBtn.style.display = chid === Number(this_chid) ? "none" : "inline-flex";
+
+      computeTokenEstimate(char).then((cnt) => {
+        if (selectedChid !== chid) return;
+        const badge = wrapper.querySelector("#csom_token_badge");
+        if (badge) {
+          const weight = cnt >= 3000 ? "무거움" : cnt >= 1500 ? "보통" : "가벼움";
+          badge.textContent = `약 ${cnt.toLocaleString()} 토큰 (${weight})`;
+        }
+      });
+
+      dynamicBody.innerHTML = `
       <div class="csom_tabs">
-        <button type="button" class="csom_tab_btn active" data-tab="xray">🔍 3초 X-레이</button>
+        <button type="button" class="csom_tab_btn active" data-tab="xray">🔍 X-레이 감별</button>
         <button type="button" class="csom_tab_btn" data-tab="remix">🛠️ 취향 개조</button>
         <button type="button" class="csom_tab_btn" data-tab="persona">🪪 페르소나</button>
         <button type="button" class="csom_tab_btn" data-tab="greetings">📖 오프닝 (${greetings.length})</button>
@@ -435,9 +510,9 @@ async function openSommelierModal() {
               <input id="csom_spoiler_free" type="checkbox" class="csom_switch" ${s.spoilerFree ? "checked" : ""} />
               <span class="csom_label">🙈 스포일러 빼고 보기</span>
             </label>
-            <button id="csom_run_xray" type="button" class="menu_button csom_primary_btn">🍷 3초 감별 시작</button>
+            <button id="csom_run_xray" type="button" class="menu_button csom_primary_btn">🍷 감별 시작</button>
           </div>
-          <div id="csom_xray_out" class="csom_output">버튼을 누르면 영어 설정집을 읽고 3초 만에 한국어로 시음평을 뽑아드려요.</div>
+          <div id="csom_xray_out" class="csom_output">버튼을 누르면 영어 설정집을 읽고 한눈에 한국어로 시음평을 뽑아드려요.</div>
         </div>
 
         <details class="csom_box">
@@ -453,7 +528,10 @@ async function openSommelierModal() {
                 <div class="csom_item_card">
                   <div class="csom_item_head">
                     <span class="csom_item_title">${item.title}</span>
-                    <button type="button" class="menu_button csom_mini_btn csom_tr_field_btn" data-key="${item.key}">🌐 번역</button>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                      <button type="button" class="menu_button csom_mini_btn csom_zoom_field_btn" data-key="${item.key}" data-title="${item.title}">🔍 크게 보기</button>
+                      <button type="button" class="menu_button csom_mini_btn csom_tr_field_btn" data-key="${item.key}">🌐 번역</button>
+                    </div>
                   </div>
                   <div id="csom_field_${item.key}" class="csom_pre">${escapeHtml(item.text || "(비어 있음)")}</div>
                 </div>`
@@ -471,6 +549,7 @@ async function openSommelierModal() {
             <button type="button" class="csom_chip" data-preset="유저({{user}})와 캐릭터({{char}})의 기존 구면/연인/적대 관계를 지우고, 오늘 처음 만나는 완전 초면 상태로 수정해 줘.">🤝 첫 만남으로 리셋</button>
             <button type="button" class="csom_chip" data-preset="캐릭터 시트에 적힌 유저({{user}})의 외모·성별·직업·나이 강제 설정을 모두 지워서 어떤 페르소나를 써도 자연스럽게 바꿔줘.">🧹 유저 설정 비우기</button>
             <button type="button" class="csom_chip" data-preset="캐릭터({{char}})가 유저({{user}})에게 지나치게 강압적이거나 적대적인 부분을 조금 부드럽고 여지 있는 태도로 순화해 줘.">🕊️ 강압·적대 관계 순화</button>
+            <button type="button" class="csom_chip" data-preset="유저({{user}})와 캐릭터({{char}})의 관계를 서로 싫어하고 날을 세우며 티격태격 부딪히는 혐관(적대·라이벌) 관계로 수정해 줘.">💢 혐관으로 바꾸기</button>
           </div>
           <textarea id="csom_remix_prompt" class="text_pole csom_textarea" placeholder="원하는 개조 방향을 한국어로 편하게 적어주세요. (예: 유저랑 소꿉친구 말고 같은 카페 단골로 바꿔줘)"></textarea>
           <div class="csom_row">
@@ -523,6 +602,7 @@ async function openSommelierModal() {
                     <div class="csom_item_head">
                       <span class="csom_item_title">${i === 0 ? "⭐ 기본 오프닝 (#0)" : `대체 오프닝 (#${i})`}</span>
                       <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="menu_button csom_mini_btn csom_gr_zoom_btn" data-idx="${i}">🔍 크게 보기</button>
                         <button type="button" class="menu_button csom_mini_btn csom_gr_tr_btn" data-idx="${i}">🌐 번역</button>
                         <button type="button" class="menu_button csom_mini_btn csom_primary_btn csom_gr_use_btn" data-idx="${i}">✅ 이걸로 시작</button>
                       </div>
@@ -536,28 +616,9 @@ async function openSommelierModal() {
       </div>
     `;
 
-    // Profile select sync
-    const modalProfile = wrapper.querySelector("#csom_modal_profile");
-    populateProfileSelect(modalProfile);
-    modalProfile.addEventListener("change", () => {
-      s.profileId = modalProfile.value;
-      saveSettings();
-      const drawerSel = document.getElementById("csom_profile");
-      if (drawerSel) drawerSel.value = s.profileId;
-    });
-
-    // Token count async update
-    computeTokenEstimate(char).then((cnt) => {
-      const badge = wrapper.querySelector("#csom_token_badge");
-      if (badge) {
-        const weight = cnt >= 3000 ? "무거움" : cnt >= 1500 ? "보통" : "가벼움";
-        badge.textContent = `약 ${cnt.toLocaleString()} 토큰 (${weight})`;
-      }
-    });
-
     // Tab switching
-    const tabBtns = wrapper.querySelectorAll(".csom_tab_btn");
-    const panels = wrapper.querySelectorAll(".csom_panel");
+    const tabBtns = dynamicBody.querySelectorAll(".csom_tab_btn");
+    const panels = dynamicBody.querySelectorAll(".csom_panel");
     tabBtns.forEach((btn) => {
       btn.addEventListener("click", () => {
         const target = btn.dataset.tab;
@@ -567,15 +628,15 @@ async function openSommelierModal() {
     });
 
     // Spoiler toggle
-    const spoilerChk = wrapper.querySelector("#csom_spoiler_free");
+    const spoilerChk = dynamicBody.querySelector("#csom_spoiler_free");
     spoilerChk.addEventListener("change", () => {
       s.spoilerFree = spoilerChk.checked;
       saveSettings();
     });
 
     // TAB 1: X-Ray
-    const xrayBtn = wrapper.querySelector("#csom_run_xray");
-    const xrayOut = wrapper.querySelector("#csom_xray_out");
+    const xrayBtn = dynamicBody.querySelector("#csom_run_xray");
+    const xrayOut = dynamicBody.querySelector("#csom_xray_out");
     xrayBtn.addEventListener("click", async () => {
       xrayBtn.disabled = true;
       xrayOut.textContent = "🍷 캐릭터 시음을 준비하고 있어요...";
@@ -584,7 +645,7 @@ async function openSommelierModal() {
         const spoilerRule = s.spoilerFree
           ? "중요한 반전, 숨겨진 흑막/진실, 후반부 스포일러는 절대 밝히지 말고 '스포일러 주의 요소 있음' 정도로만 살짝 언급하세요."
           : "숨겨진 비밀이나 반전 설정까지 솔직하게 포함해서 알려주세요.";
-        const sys = `당신은 센스 있는 '캐릭터 소믈리에'입니다. 영어 AI 캐릭터 시트를 읽고, 한국 유저가 3초 만에 이 캐릭터의 맛을 파악할 수 있도록 아래 항목으로 깔끔하고 읽기 쉬운 한국어 시음평을 작성하세요.
+        const sys = `당신은 센스 있는 '캐릭터 소믈리에'입니다. 영어 AI 캐릭터 시트를 읽고, 한국 유저가 한눈에 이 캐릭터의 맛을 파악할 수 있도록 아래 항목으로 깔끔하고 읽기 쉬운 한국어 시음평을 작성하세요.
 ${spoilerRule}
 
 반드시 아래 5개 항목을 이모지와 함께 작성하세요:
@@ -624,11 +685,18 @@ ${lore || "(None)"}`;
       }
     });
 
-    // TAB 1: Field translators
+    // TAB 1: Field translators & zoom
     const fieldOriginalMap = { desc: fields.desc, pers: fields.pers, scen: fields.scen };
     const fieldTranslatedMap = {};
     const fieldStateMap = {};
-    wrapper.querySelectorAll(".csom_tr_field_btn").forEach((btn) => {
+    dynamicBody.querySelectorAll(".csom_zoom_field_btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.key;
+        const box = dynamicBody.querySelector(`#csom_field_${key}`);
+        showLargeTextPopup(btn.dataset.title || "원문 보기", box?.textContent || "");
+      });
+    });
+    dynamicBody.querySelectorAll(".csom_tr_field_btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const key = btn.dataset.key;
         const box = wrapper.querySelector(`#csom_field_${key}`);
@@ -820,17 +888,21 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
         const hint = personaHint.value.trim();
         const sys = `You are a 'Character Sommelier' pairing user personas with a roleplay character.
 Recommend 3 distinct, fun, high-chemistry user persona concepts tailored to this character's world, tone, and dynamic.
+CRITICAL: Strictly respect the current relationship/status between {{user}} and {{char}} written in Description/Scenario/First Message (for example, if they are strangers meeting for the first time, ALL 3 personas MUST be strangers/first-meeting compatible — NEVER invent a pre-existing friendship, colleague, or lover history that contradicts the card!).
 ${hint ? `Subtly incorporate the user's optional preference: "${hint}".` : ""}
 Return ONLY a valid JSON array of 3 objects:
 [
   {
-    "title_ko": "짧은 한글 컨셉 제목 (예: 무심한 베테랑 동료)",
+    "title_ko": "짧은 한글 컨셉 제목 (예: 호기심 많은 낯선 여행자)",
     "concept_ko": "왜 이 캐릭터와 케미가 좋은지 한국어 2줄 설명",
     "name_en": "Short English Persona Name (e.g. Elena)",
-    "description_en": "Concise, vivid English persona description (3-5 sentences: appearance, vibe, role/background, personality) ready for SillyTavern Persona."
+    "description_en": "Concise, vivid English persona description (3-5 sentences: appearance, vibe, background, personality) ready for SillyTavern Persona without contradicting the card's relationship."
   }
 ]`;
-        const prompt = `Character: ${char.name}\n[Description]\n${fields.desc}\n[Scenario]\n${fields.scen}`;
+        const activeDesc = pendingRemix ? pendingRemix.description : fields.desc;
+        const activeScen = pendingRemix ? pendingRemix.scenario : fields.scen;
+        const activeFirst = pendingRemix ? pendingRemix.first_mes : fields.first;
+        const prompt = `Character: ${char.name}\n[Description]\n${activeDesc}\n[Scenario]\n${activeScen}\n[First Message]\n${activeFirst.slice(0, 800)}`;
         const raw = await callAI(sys, prompt, { temperature: 0.65, maxTokens: 2800 });
         const arr = extractJsonObject(raw);
         if (!Array.isArray(arr) || arr.length === 0) {
@@ -920,7 +992,14 @@ Return ONLY a valid JSON array of 3 objects:
     // TAB 4: Greetings
     const grTranslated = {};
     const grState = {};
-    wrapper.querySelectorAll(".csom_gr_tr_btn").forEach((btn) => {
+    dynamicBody.querySelectorAll(".csom_gr_zoom_btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.idx);
+        const box = dynamicBody.querySelector(`#csom_gr_text_${idx}`);
+        showLargeTextPopup(idx === 0 ? "⭐ 기본 오프닝 (#0)" : `대체 오프닝 (#${idx})`, box?.textContent || "");
+      });
+    });
+    dynamicBody.querySelectorAll(".csom_gr_tr_btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const idx = Number(btn.dataset.idx);
         const box = wrapper.querySelector(`#csom_gr_text_${idx}`);
@@ -976,6 +1055,13 @@ Return ONLY a valid JSON array of 3 objects:
           toastr.info("이미 대화가 진행 중이어서 선택한 오프닝을 클립보드에 복사했어요. 새 채팅에서 바로 붙여넣거나 스와이프로 고를 수 있어요!");
         }
       });
+    });
+
+    };
+
+    renderCharacterContent(selectedChid);
+    charSelect.addEventListener("change", () => {
+      renderCharacterContent(Number(charSelect.value));
     });
 
     await callGenericPopup(wrapper, POPUP_TYPE.TEXT, "", {
