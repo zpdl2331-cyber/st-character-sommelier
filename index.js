@@ -62,7 +62,21 @@ function saveCharState(chid) {
       fieldTranslated: cState.fieldTranslated || {},
       grTranslated: cState.grTranslated || {},
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    } catch {
+      // If quota exceeded, drop oldest entries and retry once
+      const keys = Object.keys(store).filter((k) => k !== key);
+      while (keys.length > 0) {
+        delete store[keys.shift()];
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+          break;
+        } catch {
+          // keep trimming
+        }
+      }
+    }
   } catch {
     // ignore storage quota errors
   }
@@ -73,7 +87,21 @@ function clearSavedCharState(chid) {
   try {
     const store = loadSavedStore();
     delete store[getCharKey(chid)];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    } catch {
+      // If quota exceeded, drop oldest entries and retry once
+      const keys = Object.keys(store).filter((k) => k !== key);
+      while (keys.length > 0) {
+        delete store[keys.shift()];
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+          break;
+        } catch {
+          // keep trimming
+        }
+      }
+    }
   } catch {
     // ignore
   }
@@ -1395,19 +1423,31 @@ Return ONLY a valid JSON array of 3 objects:
       btn.addEventListener("click", () => translateGreeting(btn));
     });
 
-    triggerAutoFieldsAndGreetings = () => {
-      dynamicBody.querySelectorAll(".csom_tr_field_btn").forEach((btn) => {
-        const key = btn.dataset.key;
-        if (fieldOriginalMap[key] && !fieldTranslatedMap[key] && !btn.disabled) {
-          translateField(btn);
+    let autoQueueRunning = false;
+    triggerAutoFieldsAndGreetings = async () => {
+      if (autoQueueRunning) return;
+      autoQueueRunning = true;
+      try {
+        const tasks = [];
+        dynamicBody.querySelectorAll(".csom_tr_field_btn").forEach((btn) => {
+          const key = btn.dataset.key;
+          if (fieldOriginalMap[key] && !fieldTranslatedMap[key] && !btn.disabled) {
+            tasks.push(() => translateField(btn));
+          }
+        });
+        dynamicBody.querySelectorAll(".csom_gr_tr_btn").forEach((btn) => {
+          const idx = Number(btn.dataset.idx);
+          if (greetings[idx] && !grTranslated[idx] && !btn.disabled) {
+            tasks.push(() => translateGreeting(btn));
+          }
+        });
+        // Run max 2 translations at a time to avoid API 429 rate limits
+        for (let i = 0; i < tasks.length; i += 2) {
+          await Promise.all(tasks.slice(i, i + 2).map((fn) => fn()));
         }
-      });
-      dynamicBody.querySelectorAll(".csom_gr_tr_btn").forEach((btn) => {
-        const idx = Number(btn.dataset.idx);
-        if (greetings[idx] && !grTranslated[idx] && !btn.disabled) {
-          translateGreeting(btn);
-        }
-      });
+      } finally {
+        autoQueueRunning = false;
+      }
     };
 
     if (s.autoTranslate) {
