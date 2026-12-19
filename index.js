@@ -27,23 +27,74 @@ const DEFAULT_SETTINGS = {
   autoTranslate: true,
 };
 
+const STORAGE_KEY = "csom_saved_v1";
 let isModalOpen = false;
 let liveUI = null;
 const somCacheByChid = new Map();
 
+function getCharKey(chid) {
+  return characters[chid]?.avatar || String(chid);
+}
+
+function loadSavedStore() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCharState(chid) {
+  try {
+    const cState = somCacheByChid.get(chid);
+    if (!cState) return;
+    const key = getCharKey(chid);
+    const store = loadSavedStore();
+    store[key] = {
+      xrayText: cState.xrayText || "",
+      remixInstruction: cState.remixInstruction || "",
+      pendingRemix: cState.pendingRemix || null,
+      remixSummary: cState.remixSummary || "",
+      remixKo: cState.remixKo || "",
+      personaHint: cState.personaHint || "",
+      personas: Array.isArray(cState.personas) ? cState.personas : [],
+      fieldTranslated: cState.fieldTranslated || {},
+      grTranslated: cState.grTranslated || {},
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearSavedCharState(chid) {
+  somCacheByChid.delete(chid);
+  try {
+    const store = loadSavedStore();
+    delete store[getCharKey(chid)];
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore
+  }
+}
+
 function getCharState(chid) {
   if (!somCacheByChid.has(chid)) {
+    const saved = loadSavedStore()[getCharKey(chid)] || {};
     somCacheByChid.set(chid, {
-      xrayText: "",
+      xrayText: saved.xrayText || "",
       xrayRunning: false,
-      remixInstruction: "",
+      remixInstruction: saved.remixInstruction || "",
       remixRunning: false,
-      pendingRemix: null,
-      remixSummary: "",
-      remixKo: "",
-      personaHint: "",
+      pendingRemix: saved.pendingRemix || null,
+      remixSummary: saved.remixSummary || "",
+      remixKo: saved.remixKo || "",
+      personaHint: saved.personaHint || "",
       personaRunning: false,
-      personas: [],
+      personas: Array.isArray(saved.personas) ? saved.personas : [],
+      fieldTranslated: saved.fieldTranslated || {},
+      grTranslated: saved.grTranslated || {},
     });
   }
   return somCacheByChid.get(chid);
@@ -493,6 +544,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <select id="csom_char_select" class="text_pole" style="margin:0; flex:1 1 160px; max-width:280px; font-weight:700;"></select>
               <button id="csom_switch_char_btn" type="button" class="menu_button csom_mini_btn" title="이 캐릭터 채팅방으로 이동">💬 채팅 열기</button>
+              <button id="csom_clear_all_btn" type="button" class="menu_button csom_mini_btn" title="이 캐릭터에 저장된 소믈리에 기록 비우기">🗑️ 기록 비우기</button>
             </div>
             <div class="csom_char_sub" style="margin-top:4px;">
               <span id="csom_token_badge">토큰 계산 중...</span>
@@ -611,7 +663,10 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
               <input id="csom_spoiler_free" type="checkbox" class="csom_switch" ${s.spoilerFree ? "checked" : ""} />
               <span class="csom_label">🙈 스포일러 빼고 보기</span>
             </label>
-            <button id="csom_run_xray" type="button" class="menu_button csom_primary_btn">🍷 감별 시작</button>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button id="csom_clear_xray" type="button" class="menu_button csom_mini_btn" title="감별 결과 지우기">🗑️</button>
+              <button id="csom_run_xray" type="button" class="menu_button csom_primary_btn">🍷 감별 시작</button>
+            </div>
           </div>
           <div id="csom_xray_out" class="csom_output">버튼을 누르면 영어 설정집을 읽고 한눈에 한국어로 시음평을 뽑아드려요.</div>
         </div>
@@ -666,7 +721,10 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
         <div id="csom_remix_result_box" class="csom_box" style="display:none;">
           <div class="csom_item_head">
             <span class="csom_label">수정 결과 요약</span>
-            <button id="csom_remix_tr_btn" type="button" class="menu_button csom_mini_btn">🌐 수정본 한국어로 확인</button>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button id="csom_clear_remix" type="button" class="menu_button csom_mini_btn" title="개조 결과 지우기">🗑️</button>
+              <button id="csom_remix_tr_btn" type="button" class="menu_button csom_mini_btn">🌐 수정본 한국어로 확인</button>
+            </div>
           </div>
           <div id="csom_remix_summary" class="csom_output"></div>
           <div id="csom_remix_ko_preview" class="csom_pre" style="display:none;"></div>
@@ -695,7 +753,10 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
         <div class="csom_box">
           <div class="csom_row">
             <span class="csom_label">이 캐릭터와 어울리는 페르소나 추천</span>
-            <button id="csom_run_persona" type="button" class="menu_button csom_primary_btn">🍷 3개 추천받기</button>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button id="csom_clear_personas" type="button" class="menu_button csom_mini_btn" title="페르소나 추천 비우기">🗑️</button>
+              <button id="csom_run_persona" type="button" class="menu_button csom_primary_btn">🍷 3개 추천받기</button>
+            </div>
           </div>
           <input id="csom_persona_hint" type="text" class="text_pole csom_sub_input" placeholder="내 취향 한 줄 보태기 (선택 · 예: 동양인 여자, 털털한 성격)" />
           <div id="csom_persona_status" class="csom_status"></div>
@@ -810,6 +871,7 @@ ${lore || "(None)"}`;
           maxTokens: 2200,
         });
         cState.xrayText = finalXray;
+        saveCharState(chid);
         notifySommelierDone("X-레이 감별", chid, "xray");
       } catch (err) {
         cState.xrayText = `⚠️ 오류: ${err.message}`;
@@ -824,10 +886,25 @@ ${lore || "(None)"}`;
       }
     });
 
+    dynamicBody.querySelector("#csom_clear_xray")?.addEventListener("click", () => {
+      cState.xrayText = "";
+      saveCharState(chid);
+      xrayOut.textContent = "버튼을 누르면 영어 설정집을 읽고 한눈에 한국어로 시음평을 뽑아드려요.";
+    });
+
     // TAB 1: Field translators & zoom
     const fieldOriginalMap = { desc: fields.desc, pers: fields.pers, scen: fields.scen };
-    const fieldTranslatedMap = {};
+    const fieldTranslatedMap = cState.fieldTranslated || (cState.fieldTranslated = {});
     const fieldStateMap = {};
+    dynamicBody.querySelectorAll(".csom_tr_field_btn").forEach((btn) => {
+      const key = btn.dataset.key;
+      if (fieldTranslatedMap[key]) {
+        const box = dynamicBody.querySelector(`#csom_field_${key}`);
+        if (box) box.textContent = fieldTranslatedMap[key];
+        fieldStateMap[key] = "ko";
+        btn.textContent = "🔤 원문";
+      }
+    });
     dynamicBody.querySelectorAll(".csom_zoom_field_btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const key = btn.dataset.key;
@@ -860,6 +937,7 @@ ${lore || "(None)"}`;
         const ko = await translateToKorean(orig);
         fieldTranslatedMap[key] = ko;
         fieldStateMap[key] = "ko";
+        saveCharState(chid);
         box.textContent = ko;
         btn.textContent = "🔤 원문";
       } catch (err) {
@@ -993,6 +1071,7 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
         };
         cState.remixSummary = parsed.summary_ko || "수정이 완료되었습니다!";
         pendingRemix = cState.pendingRemix;
+        saveCharState(chid);
 
         if (liveUI?.chid === chid && liveUI.remixResultBox) {
           liveUI.remixSummary.textContent = cState.remixSummary;
@@ -1024,6 +1103,8 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
       try {
         const textToTr = `[Description]\n${pendingRemix.description}\n\n[Scenario]\n${pendingRemix.scenario}\n\n[First Message]\n${pendingRemix.first_mes}`;
         const ko = await translateToKorean(textToTr);
+        cState.remixKo = ko;
+        saveCharState(chid);
         remixKoPreview.textContent = ko;
         remixKoPreview.style.display = "block";
       } catch (err) {
@@ -1032,6 +1113,18 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
         remixTrBtn.disabled = false;
         remixTrBtn.textContent = "🌐 수정본 한국어로 확인";
       }
+    });
+
+    dynamicBody.querySelector("#csom_clear_remix")?.addEventListener("click", () => {
+      cState.pendingRemix = null;
+      cState.remixSummary = "";
+      cState.remixKo = "";
+      pendingRemix = null;
+      saveCharState(chid);
+      remixResultBox.style.display = "none";
+      remixKoPreview.style.display = "none";
+      remixKoPreview.textContent = "";
+      remixStatus.textContent = "";
     });
 
     const saveCloneBtn = wrapper.querySelector("#csom_save_clone");
@@ -1090,7 +1183,10 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
         card.innerHTML = `
           <div class="csom_item_head">
             <span class="csom_item_title">🍷 #${idx + 1} ${escapeHtml(item.title_ko || "추천 페르소나")}</span>
-            <button type="button" class="menu_button csom_mini_btn csom_p_tr">🌐 번역</button>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="menu_button csom_mini_btn csom_p_tr">🌐 번역</button>
+              <button type="button" class="menu_button csom_mini_btn csom_p_del" title="이 추천 삭제">✕</button>
+            </div>
           </div>
           <div style="font-size:12.5px; opacity:0.9;">${escapeHtml(item.concept_ko || "")}</div>
           <div class="csom_pre csom_p_en"><b>Name:</b> ${escapeHtml(item.name_en || "User")}\n${escapeHtml(item.description_en || "")}</div>
@@ -1124,6 +1220,7 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
           trBtn.textContent = "번역 중...";
           try {
             item.koCache = await translateToKorean(item.description_en || "");
+            saveCharState(chid);
             preBox.textContent = item.koCache;
             showingKo = true;
             trBtn.textContent = "🔤 원문";
@@ -1156,6 +1253,12 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
           }
         };
 
+        card.querySelector(".csom_p_del").addEventListener("click", () => {
+          cState.personas.splice(idx, 1);
+          saveCharState(chid);
+          renderPersonaCards(cState.personas);
+          if (cState.personas.length === 0) personaStatus.textContent = "";
+        });
         card.querySelector(".csom_p_save").addEventListener("click", (e) => doSave(false, e.currentTarget));
         card.querySelector(".csom_p_apply").addEventListener("click", (e) => doSave(true, e.currentTarget));
         personaList.appendChild(card);
@@ -1209,6 +1312,7 @@ Return ONLY a valid JSON array of 3 objects:
           throw new Error("추천 결과를 읽는 데 실패했어요. 다시 눌러주세요.");
         }
         cState.personas = arr.slice(0, 3);
+        saveCharState(chid);
         if (liveUI?.chid === chid && liveUI.personaList) {
           liveUI.personaStatus.textContent = "✅ 페르소나 페어링 3종이 준비되었습니다!";
           liveUI.renderPersonaCards(cState.personas);
@@ -1226,9 +1330,25 @@ Return ONLY a valid JSON array of 3 objects:
       }
     });
 
+    dynamicBody.querySelector("#csom_clear_personas")?.addEventListener("click", () => {
+      cState.personas = [];
+      saveCharState(chid);
+      personaList.innerHTML = "";
+      personaStatus.textContent = "";
+    });
+
     // TAB 4: Greetings
-    const grTranslated = {};
+    const grTranslated = cState.grTranslated || (cState.grTranslated = {});
     const grState = {};
+    dynamicBody.querySelectorAll(".csom_gr_tr_btn").forEach((btn) => {
+      const idx = Number(btn.dataset.idx);
+      if (grTranslated[idx]) {
+        const box = dynamicBody.querySelector(`#csom_gr_text_${idx}`);
+        if (box) box.textContent = grTranslated[idx];
+        grState[idx] = "ko";
+        btn.textContent = "🔤 원문";
+      }
+    });
     dynamicBody.querySelectorAll(".csom_gr_zoom_btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const idx = Number(btn.dataset.idx);
@@ -1261,6 +1381,7 @@ Return ONLY a valid JSON array of 3 objects:
         const ko = await translateToKorean(orig);
         grTranslated[idx] = ko;
         grState[idx] = "ko";
+        saveCharState(chid);
         box.textContent = ko;
         btn.textContent = "🔤 원문";
       } catch (err) {
@@ -1338,6 +1459,13 @@ Return ONLY a valid JSON array of 3 objects:
       targetBtn?.click();
     }
     };
+
+    const clearAllBtn = wrapper.querySelector("#csom_clear_all_btn");
+    clearAllBtn.addEventListener("click", () => {
+      clearSavedCharState(selectedChid);
+      renderCharacterContent(selectedChid);
+      toastr.info("이 캐릭터의 소믈리에 저장 기록을 비웠어요!");
+    });
 
     renderCharacterContent(selectedChid, initialTab);
     charSelect.addEventListener("change", () => {
