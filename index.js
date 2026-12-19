@@ -282,7 +282,7 @@ function extractCompleteText(res) {
   );
 }
 
-async function callAI(systemPrompt, userPrompt, { onDelta, temperature = 0.35, maxTokens = 2600 } = {}) {
+async function callAI(systemPrompt, userPrompt, { onDelta, temperature = 0.35, maxTokens = 2600, signal } = {}) {
   const ctx = getContext();
   const svc = ctx?.ConnectionManagerRequestService;
   if (!svc || typeof svc.sendRequest !== "function") {
@@ -305,18 +305,24 @@ async function callAI(systemPrompt, userPrompt, { onDelta, temperature = 0.35, m
         profileId,
         messages,
         maxTokens,
-        { stream: true, extractData: true, includePreset: false, includeInstruct: false },
+        { stream: true, signal, extractData: true, includePreset: false, includeInstruct: false },
         { temperature, stream: true }
       );
 
       if (streamRes && typeof streamRes[Symbol.asyncIterator] === "function") {
         let full = "";
         for await (const chunk of streamRes) {
+          if (signal?.aborted) break;
           const delta = extractStreamDelta(chunk);
           if (delta) {
             full += delta;
             onDelta(full, delta);
           }
+        }
+        if (signal?.aborted) {
+          const abortErr = new Error("Aborted");
+          abortErr.name = "AbortError";
+          throw abortErr;
         }
         if (full.trim()) return full.trim();
       } else {
@@ -327,15 +333,22 @@ async function callAI(systemPrompt, userPrompt, { onDelta, temperature = 0.35, m
         }
       }
     } catch (streamErr) {
+      if (signal?.aborted || streamErr?.name === "AbortError") throw streamErr;
       console.warn(`[${MODULE_NAME}] 스트리밍 실패, 일반 요청으로 전환:`, streamErr);
     }
+  }
+
+  if (signal?.aborted) {
+    const abortErr = new Error("Aborted");
+    abortErr.name = "AbortError";
+    throw abortErr;
   }
 
   const res = await svc.sendRequest(
     profileId,
     messages,
     maxTokens,
-    { stream: false, extractData: true, includePreset: false, includeInstruct: false },
+    { stream: false, signal, extractData: true, includePreset: false, includeInstruct: false },
     { temperature, stream: false }
   );
   const text = extractCompleteText(res).trim();
@@ -591,7 +604,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
       </div>
       <div id="csom_auto_tr_hint" style="font-size:11.5px; opacity:0.8; padding:0 2px; line-height:1.45;">
         💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다.<br>
-        ⏳ <b>돌리는 중에 팝업을 닫고 채팅하셔도 뒤에서 계속 진행돼요!</b> 완료되면 알림음과 함께 토스트를 띄워드릴게요.
+        ⏳ <b>돌리는 중에 팝업을 닫고 채팅하셔도 뒤에서 계속 진행돼요!</b> 완료되면 알림음+토스트를 띄워드리고, 결과는 캐릭터별로 자동 저장됩니다.
       </div>
       <div id="csom_dynamic_body" style="display:flex; flex-direction:column; gap:12px;"></div>
     `;
@@ -621,7 +634,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
     const autoTrHint = wrapper.querySelector("#csom_auto_tr_hint");
     const syncAutoTrHint = () => {
       if (autoTrHint) {
-        const bgLine = "<br>⏳ <b>돌리는 중에 팝업을 닫고 채팅하셔도 뒤에서 계속 진행돼요!</b> 완료되면 알림음과 함께 토스트를 띄워드릴게요.";
+        const bgLine = "<br>⏳ <b>돌리는 중에 팝업을 닫고 채팅하셔도 뒤에서 계속 진행돼요!</b> 완료되면 알림음+토스트를 띄워드리고, 결과는 캐릭터별로 자동 저장됩니다.";
         autoTrHint.innerHTML = s.autoTranslate
           ? `💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다.${bgLine}`
           : `💡 <b>자동 번역 OFF:</b> 필요한 항목만 🌐 번역 버튼을 눌러 토큰을 아낄 수 있어요.${bgLine}`;
@@ -844,15 +857,21 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
       renderMarkdownHtml(xrayOut, cState.xrayText);
     }
     if (cState.xrayRunning) {
-      xrayBtn.disabled = true;
+      xrayBtn.textContent = "⏹️ 중지";
       if (!cState.xrayText) xrayOut.textContent = "🍷 캐릭터 시음을 준비하고 있어요...";
     }
 
     let triggerAutoFieldsAndGreetings = () => {};
     xrayBtn.addEventListener("click", async () => {
+      if (cState.xrayRunning) {
+        cState.xrayAbort?.abort();
+        return;
+      }
+      const ac = new AbortController();
+      cState.xrayAbort = ac;
       cState.xrayRunning = true;
       cState.xrayText = "";
-      xrayBtn.disabled = true;
+      xrayBtn.textContent = "⏹️ 중지";
       xrayOut.textContent = "🍷 캐릭터 시음을 준비하고 있어요...";
       if (s.autoTranslate) {
         triggerAutoFieldsAndGreetings();
@@ -897,19 +916,21 @@ ${lore || "(None)"}`;
           },
           temperature: 0.35,
           maxTokens: 2200,
+          signal: ac.signal,
         });
         cState.xrayText = finalXray;
         saveCharState(chid);
         notifySommelierDone("X-레이 감별", chid, "xray");
       } catch (err) {
-        cState.xrayText = `⚠️ 오류: ${err.message}`;
+        cState.xrayText = err?.name === "AbortError" ? "⏹️ 감별이 취소되었습니다." : `⚠️ 오류: ${err.message}`;
         if (liveUI?.chid === chid && liveUI.xrayOut) {
           liveUI.xrayOut.textContent = cState.xrayText;
         }
       } finally {
         cState.xrayRunning = false;
+        cState.xrayAbort = null;
         if (liveUI?.chid === chid && liveUI.xrayBtn) {
-          liveUI.xrayBtn.disabled = false;
+          liveUI.xrayBtn.textContent = "🍷 감별 시작";
         }
       }
     });
@@ -1028,7 +1049,7 @@ ${lore || "(None)"}`;
 
     if (cState.remixInstruction) remixInput.value = cState.remixInstruction;
     if (cState.remixRunning) {
-      remixBtn.disabled = true;
+      remixBtn.textContent = "⏹️ 중지";
       remixStatus.textContent = "✨ 캐릭터 설정을 취향에 맞게 다듬고 있어요...";
     } else if (cState.pendingRemix) {
       remixSummary.textContent = cState.remixSummary || "수정이 완료되었습니다!";
@@ -1041,17 +1062,23 @@ ${lore || "(None)"}`;
     }
 
     remixBtn.addEventListener("click", async () => {
+      if (cState.remixRunning) {
+        cState.remixAbort?.abort();
+        return;
+      }
       const instruction = remixInput.value.trim();
       if (!instruction) {
         toastr.info("원하는 개조 방향을 입력하거나 위 버튼을 눌러 주세요!");
         return;
       }
+      const ac = new AbortController();
+      cState.remixAbort = ac;
       cState.remixInstruction = instruction;
       cState.remixRunning = true;
       cState.pendingRemix = null;
       cState.remixKo = "";
       pendingRemix = null;
-      remixBtn.disabled = true;
+      remixBtn.textContent = "⏹️ 중지";
       remixStatus.textContent = "✨ 캐릭터 설정을 취향에 맞게 다듬고 있어요...";
       remixResultBox.style.display = "none";
       remixKoPreview.style.display = "none";
@@ -1086,7 +1113,7 @@ ${fields.scen}
 [Original First Message]
 ${includeFirst ? fields.first : "(Keep unchanged)"}`;
 
-        const raw = await callAI(sys, prompt, { temperature: 0.3, maxTokens: 4000 });
+        const raw = await callAI(sys, prompt, { temperature: 0.3, maxTokens: 4000, signal: ac.signal });
         const parsed = extractJsonObject(raw);
         if (!parsed || typeof parsed.description !== "string") {
           throw new Error("개조 결과를 정리하는 데 실패했어요. 다시 한 번 시도해 주세요.");
@@ -1113,12 +1140,13 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
         notifySommelierDone("취향 개조", chid, "remix");
       } catch (err) {
         if (liveUI?.chid === chid && liveUI.remixStatus) {
-          liveUI.remixStatus.textContent = `⚠️ 오류: ${err.message}`;
+          liveUI.remixStatus.textContent = err?.name === "AbortError" ? "⏹️ 개조가 취소되었습니다." : `⚠️ 오류: ${err.message}`;
         }
       } finally {
         cState.remixRunning = false;
+        cState.remixAbort = null;
         if (liveUI?.chid === chid && liveUI.remixBtn) {
-          liveUI.remixBtn.disabled = false;
+          liveUI.remixBtn.textContent = "✨ 개조 미리보기";
         }
       }
     });
@@ -1298,7 +1326,7 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
 
     if (cState.personaHint) personaHint.value = cState.personaHint;
     if (cState.personaRunning) {
-      personaBtn.disabled = true;
+      personaBtn.textContent = "⏹️ 중지";
       personaStatus.textContent = "🍷 이 캐릭터와 케미가 터질 페르소나 3개를 고르고 있어요...";
     } else if (cState.personas.length > 0) {
       personaStatus.textContent = "✅ 페르소나 페어링 3종이 준비되었습니다!";
@@ -1306,10 +1334,16 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
     }
 
     personaBtn.addEventListener("click", async () => {
+      if (cState.personaRunning) {
+        cState.personaAbort?.abort();
+        return;
+      }
+      const ac = new AbortController();
+      cState.personaAbort = ac;
       cState.personaRunning = true;
       cState.personaHint = personaHint.value.trim();
       cState.personas = [];
-      personaBtn.disabled = true;
+      personaBtn.textContent = "⏹️ 중지";
       personaStatus.textContent = "🍷 이 캐릭터와 케미가 터질 페르소나 3개를 고르고 있어요...";
       personaList.innerHTML = "";
       try {
@@ -1334,7 +1368,7 @@ Return ONLY a valid JSON array of 3 objects:
         const activeScen = pendingRemix ? pendingRemix.scenario : fields.scen;
         const activeFirst = pendingRemix ? pendingRemix.first_mes : fields.first;
         const prompt = `Character: ${char.name}\n[Description]\n${activeDesc}\n[Personality]\n${activePers}\n[Scenario]\n${activeScen}\n[First Message]\n${activeFirst.slice(0, 1800)}`;
-        const raw = await callAI(sys, prompt, { temperature: 0.65, maxTokens: 2800 });
+        const raw = await callAI(sys, prompt, { temperature: 0.65, maxTokens: 2800, signal: ac.signal });
         const arr = extractJsonObject(raw);
         if (!Array.isArray(arr) || arr.length === 0) {
           throw new Error("추천 결과를 읽는 데 실패했어요. 다시 눌러주세요.");
@@ -1348,12 +1382,13 @@ Return ONLY a valid JSON array of 3 objects:
         notifySommelierDone("페르소나 3종 추천", chid, "persona");
       } catch (err) {
         if (liveUI?.chid === chid && liveUI.personaStatus) {
-          liveUI.personaStatus.textContent = `⚠️ 오류: ${err.message}`;
+          liveUI.personaStatus.textContent = err?.name === "AbortError" ? "⏹️ 추천이 취소되었습니다." : `⚠️ 오류: ${err.message}`;
         }
       } finally {
         cState.personaRunning = false;
+        cState.personaAbort = null;
         if (liveUI?.chid === chid && liveUI.personaBtn) {
-          liveUI.personaBtn.disabled = false;
+          liveUI.personaBtn.textContent = "🍷 3개 추천받기";
         }
       }
     });
