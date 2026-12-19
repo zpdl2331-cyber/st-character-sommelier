@@ -28,6 +28,66 @@ const DEFAULT_SETTINGS = {
 };
 
 let isModalOpen = false;
+let liveUI = null;
+const somCacheByChid = new Map();
+
+function getCharState(chid) {
+  if (!somCacheByChid.has(chid)) {
+    somCacheByChid.set(chid, {
+      xrayText: "",
+      xrayRunning: false,
+      remixInstruction: "",
+      remixRunning: false,
+      pendingRemix: null,
+      remixSummary: "",
+      remixKo: "",
+      personaHint: "",
+      personaRunning: false,
+      personas: [],
+    });
+  }
+  return somCacheByChid.get(chid);
+}
+
+function playDoneChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + i * 0.11);
+      gain.gain.setValueAtTime(0.001, now + i * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.08, now + i * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.11);
+      osc.stop(now + i * 0.11 + 0.3);
+    });
+    setTimeout(() => ctx.close?.().catch(() => {}), 800);
+  } catch {
+    // ignore audio block
+  }
+}
+
+function notifySommelierDone(label, chid, tab) {
+  if (isModalOpen && liveUI?.chid === chid) return;
+  playDoneChime();
+  const charName = characters[chid]?.name || "캐릭터";
+  toastr.success(
+    `${charName} · ${label} 완료! (여기를 눌러 결과 보기)`,
+    "🍷 캐릭터 소믈리에",
+    {
+      timeOut: 9000,
+      onclick: () => openSommelierModal(chid, tab),
+    }
+  );
+}
 
 function getSettings() {
   if (!extension_settings[MODULE_NAME]) {
@@ -406,7 +466,7 @@ async function showLargeTextPopup(title, text) {
   });
 }
 
-async function openSommelierModal() {
+async function openSommelierModal(initialChid = null, initialTab = null) {
   if (isModalOpen) return;
   if (!Array.isArray(characters) || characters.length === 0) {
     toastr.info("등록된 캐릭터가 없습니다! 먼저 캐릭터를 추가해 주세요.");
@@ -417,7 +477,9 @@ async function openSommelierModal() {
   try {
     const s = getSettings();
     let selectedChid =
-      Number.isInteger(Number(this_chid)) && Number(this_chid) >= 0 && characters[Number(this_chid)]
+      initialChid !== null && characters[Number(initialChid)]
+        ? Number(initialChid)
+        : Number.isInteger(Number(this_chid)) && Number(this_chid) >= 0 && characters[Number(this_chid)]
         ? Number(this_chid)
         : 0;
 
@@ -447,8 +509,9 @@ async function openSommelierModal() {
           <select id="csom_modal_profile" class="text_pole"></select>
         </div>
       </div>
-      <div id="csom_auto_tr_hint" style="font-size:11.5px; opacity:0.8; padding:0 2px;">
-        💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다.
+      <div id="csom_auto_tr_hint" style="font-size:11.5px; opacity:0.8; padding:0 2px; line-height:1.45;">
+        💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다.<br>
+        ⏳ <b>돌리는 중에 팝업을 닫고 채팅하셔도 뒤에서 계속 진행돼요!</b> 완료되면 알림음과 함께 토스트를 띄워드릴게요.
       </div>
       <div id="csom_dynamic_body" style="display:flex; flex-direction:column; gap:12px;"></div>
     `;
@@ -478,9 +541,10 @@ async function openSommelierModal() {
     const autoTrHint = wrapper.querySelector("#csom_auto_tr_hint");
     const syncAutoTrHint = () => {
       if (autoTrHint) {
+        const bgLine = "<br>⏳ <b>돌리는 중에 팝업을 닫고 채팅하셔도 뒤에서 계속 진행돼요!</b> 완료되면 알림음과 함께 토스트를 띄워드릴게요.";
         autoTrHint.innerHTML = s.autoTranslate
-          ? "💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다."
-          : "💡 <b>자동 번역 OFF:</b> 필요한 항목만 🌐 번역 버튼을 눌러 토큰을 아낄 수 있어요.";
+          ? `💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다.${bgLine}`
+          : `💡 <b>자동 번역 OFF:</b> 필요한 항목만 🌐 번역 버튼을 눌러 토큰을 아낄 수 있어요.${bgLine}`;
       }
     };
     syncAutoTrHint();
@@ -500,10 +564,11 @@ async function openSommelierModal() {
 
     const dynamicBody = wrapper.querySelector("#csom_dynamic_body");
 
-    const renderCharacterContent = (chid) => {
+    const renderCharacterContent = (chid, forceTab = null) => {
       selectedChid = chid;
       const char = characters[chid];
       if (!char) return;
+      const cState = getCharState(chid);
 
       const fields = getCharacterFieldsText(char);
       const greetings = [
@@ -673,8 +738,18 @@ async function openSommelierModal() {
     // TAB 1: X-Ray
     const xrayBtn = dynamicBody.querySelector("#csom_run_xray");
     const xrayOut = dynamicBody.querySelector("#csom_xray_out");
+    if (cState.xrayText) {
+      renderMarkdownHtml(xrayOut, cState.xrayText);
+    }
+    if (cState.xrayRunning) {
+      xrayBtn.disabled = true;
+      if (!cState.xrayText) xrayOut.textContent = "🍷 캐릭터 시음을 준비하고 있어요...";
+    }
+
     let triggerAutoFieldsAndGreetings = () => {};
     xrayBtn.addEventListener("click", async () => {
+      cState.xrayRunning = true;
+      cState.xrayText = "";
       xrayBtn.disabled = true;
       xrayOut.textContent = "🍷 캐릭터 시음을 준비하고 있어요...";
       if (s.autoTranslate) {
@@ -711,17 +786,28 @@ ${fields.first.slice(0, 1200)}
 [Lorebook]
 ${lore || "(None)"}`;
 
-        await callAI(sys, prompt, {
+        const finalXray = await callAI(sys, prompt, {
           onDelta: (full) => {
-            renderMarkdownHtml(xrayOut, full);
+            cState.xrayText = full;
+            if (liveUI?.chid === chid && liveUI.xrayOut) {
+              renderMarkdownHtml(liveUI.xrayOut, full);
+            }
           },
           temperature: 0.35,
           maxTokens: 2200,
         });
+        cState.xrayText = finalXray;
+        notifySommelierDone("X-레이 감별", chid, "xray");
       } catch (err) {
-        xrayOut.textContent = `⚠️ 오류: ${err.message}`;
+        cState.xrayText = `⚠️ 오류: ${err.message}`;
+        if (liveUI?.chid === chid && liveUI.xrayOut) {
+          liveUI.xrayOut.textContent = cState.xrayText;
+        }
       } finally {
-        xrayBtn.disabled = false;
+        cState.xrayRunning = false;
+        if (liveUI?.chid === chid && liveUI.xrayBtn) {
+          liveUI.xrayBtn.disabled = false;
+        }
       }
     });
 
@@ -795,13 +881,26 @@ ${lore || "(None)"}`;
       });
     });
 
-    let pendingRemix = null;
-    const remixBtn = wrapper.querySelector("#csom_run_remix");
-    const remixStatus = wrapper.querySelector("#csom_remix_status");
-    const remixResultBox = wrapper.querySelector("#csom_remix_result_box");
-    const remixSummary = wrapper.querySelector("#csom_remix_summary");
-    const remixKoPreview = wrapper.querySelector("#csom_remix_ko_preview");
-    const remixFirstChk = wrapper.querySelector("#csom_remix_firstmes");
+    let pendingRemix = cState.pendingRemix;
+    const remixBtn = dynamicBody.querySelector("#csom_run_remix");
+    const remixStatus = dynamicBody.querySelector("#csom_remix_status");
+    const remixResultBox = dynamicBody.querySelector("#csom_remix_result_box");
+    const remixSummary = dynamicBody.querySelector("#csom_remix_summary");
+    const remixKoPreview = dynamicBody.querySelector("#csom_remix_ko_preview");
+    const remixFirstChk = dynamicBody.querySelector("#csom_remix_firstmes");
+
+    if (cState.remixInstruction) remixInput.value = cState.remixInstruction;
+    if (cState.remixRunning) {
+      remixBtn.disabled = true;
+      remixStatus.textContent = "✨ 캐릭터 설정을 취향에 맞게 다듬고 있어요...";
+    } else if (cState.pendingRemix) {
+      remixSummary.textContent = cState.remixSummary || "수정이 완료되었습니다!";
+      remixResultBox.style.display = "flex";
+      if (cState.remixKo) {
+        remixKoPreview.textContent = cState.remixKo;
+        remixKoPreview.style.display = "block";
+      }
+    }
 
     remixBtn.addEventListener("click", async () => {
       const instruction = remixInput.value.trim();
@@ -809,12 +908,16 @@ ${lore || "(None)"}`;
         toastr.info("원하는 개조 방향을 입력하거나 위 버튼을 눌러 주세요!");
         return;
       }
+      cState.remixInstruction = instruction;
+      cState.remixRunning = true;
+      cState.pendingRemix = null;
+      cState.remixKo = "";
+      pendingRemix = null;
       remixBtn.disabled = true;
       remixStatus.textContent = "✨ 캐릭터 설정을 취향에 맞게 다듬고 있어요...";
       remixResultBox.style.display = "none";
       remixKoPreview.style.display = "none";
       remixKoPreview.textContent = "";
-      pendingRemix = null;
 
       try {
         const includeFirst = remixFirstChk.checked;
@@ -850,22 +953,33 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
         if (!parsed || typeof parsed.description !== "string") {
           throw new Error("개조 결과를 정리하는 데 실패했어요. 다시 한 번 시도해 주세요.");
         }
-        pendingRemix = {
+        cState.pendingRemix = {
           description: parsed.description ?? fields.desc,
           personality: parsed.personality ?? fields.pers,
           scenario: parsed.scenario ?? fields.scen,
           first_mes: includeFirst ? (parsed.first_mes ?? fields.first) : fields.first,
         };
-        remixSummary.textContent = parsed.summary_ko || "수정이 완료되었습니다!";
-        remixResultBox.style.display = "flex";
-        remixStatus.textContent = "✅ 미리보기 준비 완료! 아래에서 복제 저장 또는 덮어쓰기를 선택하세요.";
-        if (s.autoTranslate) {
-          remixTrBtn.click();
+        cState.remixSummary = parsed.summary_ko || "수정이 완료되었습니다!";
+        pendingRemix = cState.pendingRemix;
+
+        if (liveUI?.chid === chid && liveUI.remixResultBox) {
+          liveUI.remixSummary.textContent = cState.remixSummary;
+          liveUI.remixResultBox.style.display = "flex";
+          liveUI.remixStatus.textContent = "✅ 미리보기 준비 완료! 아래에서 복제 저장 또는 덮어쓰기를 선택하세요.";
+          if (s.autoTranslate) {
+            liveUI.remixTrBtn.click();
+          }
         }
+        notifySommelierDone("취향 개조", chid, "remix");
       } catch (err) {
-        remixStatus.textContent = `⚠️ 오류: ${err.message}`;
+        if (liveUI?.chid === chid && liveUI.remixStatus) {
+          liveUI.remixStatus.textContent = `⚠️ 오류: ${err.message}`;
+        }
       } finally {
-        remixBtn.disabled = false;
+        cState.remixRunning = false;
+        if (liveUI?.chid === chid && liveUI.remixBtn) {
+          liveUI.remixBtn.disabled = false;
+        }
       }
     });
 
@@ -929,17 +1043,113 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
     });
 
     // TAB 3: Persona pairings
-    const personaBtn = wrapper.querySelector("#csom_run_persona");
-    const personaHint = wrapper.querySelector("#csom_persona_hint");
-    const personaStatus = wrapper.querySelector("#csom_persona_status");
-    const personaList = wrapper.querySelector("#csom_persona_list");
+    const personaBtn = dynamicBody.querySelector("#csom_run_persona");
+    const personaHint = dynamicBody.querySelector("#csom_persona_hint");
+    const personaStatus = dynamicBody.querySelector("#csom_persona_status");
+    const personaList = dynamicBody.querySelector("#csom_persona_list");
+
+    const renderPersonaCards = (arr) => {
+      if (!personaList) return;
+      personaList.innerHTML = "";
+      arr.forEach((item, idx) => {
+        const card = document.createElement("div");
+        card.className = "csom_item_card";
+        card.innerHTML = `
+          <div class="csom_item_head">
+            <span class="csom_item_title">🍷 #${idx + 1} ${escapeHtml(item.title_ko || "추천 페르소나")}</span>
+            <button type="button" class="menu_button csom_mini_btn csom_p_tr">🌐 번역</button>
+          </div>
+          <div style="font-size:12.5px; opacity:0.9;">${escapeHtml(item.concept_ko || "")}</div>
+          <div class="csom_pre csom_p_en"><b>Name:</b> ${escapeHtml(item.name_en || "User")}\n${escapeHtml(item.description_en || "")}</div>
+          <div class="csom_btn_row">
+            <button type="button" class="menu_button csom_mini_btn csom_p_save">💾 페르소나로 저장</button>
+            <button type="button" class="menu_button csom_mini_btn csom_primary_btn csom_p_apply">💾 저장 후 바로 적용</button>
+          </div>
+        `;
+        const trBtn = card.querySelector(".csom_p_tr");
+        const preBox = card.querySelector(".csom_p_en");
+        let showingKo = Boolean(item.koCache);
+        const origHtml = preBox.innerHTML;
+        if (item.koCache) {
+          preBox.textContent = item.koCache;
+          trBtn.textContent = "🔤 원문";
+        }
+        trBtn.addEventListener("click", async () => {
+          if (showingKo) {
+            preBox.innerHTML = origHtml;
+            showingKo = false;
+            trBtn.textContent = "🌐 번역";
+            return;
+          }
+          if (item.koCache) {
+            preBox.textContent = item.koCache;
+            showingKo = true;
+            trBtn.textContent = "🔤 원문";
+            return;
+          }
+          trBtn.disabled = true;
+          trBtn.textContent = "번역 중...";
+          try {
+            item.koCache = await translateToKorean(item.description_en || "");
+            preBox.textContent = item.koCache;
+            showingKo = true;
+            trBtn.textContent = "🔤 원문";
+          } catch (err) {
+            toastr.error(`번역 실패: ${err.message}`);
+            trBtn.textContent = "🌐 번역";
+          } finally {
+            trBtn.disabled = false;
+          }
+        });
+
+        const doSave = async (applyNow, btnEl) => {
+          btnEl.disabled = true;
+          try {
+            await createPersonaFromRecommendation(
+              item.name_en || `Persona ${idx + 1}`,
+              item.description_en || "",
+              item.title_ko || "",
+              applyNow
+            );
+            toastr.success(
+              applyNow
+                ? `'${item.name_en}' 페르소나를 생성하고 바로 적용했어요!`
+                : `'${item.name_en}' 페르소나를 저장했어요!`
+            );
+          } catch (err) {
+            toastr.error(err.message);
+          } finally {
+            btnEl.disabled = false;
+          }
+        };
+
+        card.querySelector(".csom_p_save").addEventListener("click", (e) => doSave(false, e.currentTarget));
+        card.querySelector(".csom_p_apply").addEventListener("click", (e) => doSave(true, e.currentTarget));
+        personaList.appendChild(card);
+        if (s.autoTranslate && !item.koCache) {
+          trBtn.click();
+        }
+      });
+    };
+
+    if (cState.personaHint) personaHint.value = cState.personaHint;
+    if (cState.personaRunning) {
+      personaBtn.disabled = true;
+      personaStatus.textContent = "🍷 이 캐릭터와 케미가 터질 페르소나 3개를 고르고 있어요...";
+    } else if (cState.personas.length > 0) {
+      personaStatus.textContent = "✅ 페르소나 페어링 3종이 준비되었습니다!";
+      renderPersonaCards(cState.personas);
+    }
 
     personaBtn.addEventListener("click", async () => {
+      cState.personaRunning = true;
+      cState.personaHint = personaHint.value.trim();
+      cState.personas = [];
       personaBtn.disabled = true;
       personaStatus.textContent = "🍷 이 캐릭터와 케미가 터질 페르소나 3개를 고르고 있어요...";
       personaList.innerHTML = "";
       try {
-        const hint = personaHint.value.trim();
+        const hint = cState.personaHint;
         const sys = `You are a 'Character Sommelier' pairing user personas with a roleplay character.
 Recommend 3 distinct, fun, high-chemistry user persona concepts tailored to this character's world, tone, and dynamic.
 CRITICAL RULES (MUST OBEY):
@@ -965,87 +1175,21 @@ Return ONLY a valid JSON array of 3 objects:
         if (!Array.isArray(arr) || arr.length === 0) {
           throw new Error("추천 결과를 읽는 데 실패했어요. 다시 눌러주세요.");
         }
-        personaStatus.textContent = "✅ 페르소나 페어링 3종이 준비되었습니다!";
-        arr.slice(0, 3).forEach((item, idx) => {
-          const card = document.createElement("div");
-          card.className = "csom_item_card";
-          card.innerHTML = `
-            <div class="csom_item_head">
-              <span class="csom_item_title">🍷 #${idx + 1} ${escapeHtml(item.title_ko || "추천 페르소나")}</span>
-              <button type="button" class="menu_button csom_mini_btn csom_p_tr">🌐 번역</button>
-            </div>
-            <div style="font-size:12.5px; opacity:0.9;">${escapeHtml(item.concept_ko || "")}</div>
-            <div class="csom_pre csom_p_en"><b>Name:</b> ${escapeHtml(item.name_en || "User")}\n${escapeHtml(item.description_en || "")}</div>
-            <div class="csom_btn_row">
-              <button type="button" class="menu_button csom_mini_btn csom_p_save">💾 페르소나로 저장</button>
-              <button type="button" class="menu_button csom_mini_btn csom_primary_btn csom_p_apply">💾 저장 후 바로 적용</button>
-            </div>
-          `;
-          const trBtn = card.querySelector(".csom_p_tr");
-          const preBox = card.querySelector(".csom_p_en");
-          let koCache = "";
-          let showingKo = false;
-          const origHtml = preBox.innerHTML;
-          trBtn.addEventListener("click", async () => {
-            if (showingKo) {
-              preBox.innerHTML = origHtml;
-              showingKo = false;
-              trBtn.textContent = "🌐 번역";
-              return;
-            }
-            if (koCache) {
-              preBox.textContent = koCache;
-              showingKo = true;
-              trBtn.textContent = "🔤 원문";
-              return;
-            }
-            trBtn.disabled = true;
-            trBtn.textContent = "번역 중...";
-            try {
-              koCache = await translateToKorean(item.description_en || "");
-              preBox.textContent = koCache;
-              showingKo = true;
-              trBtn.textContent = "🔤 원문";
-            } catch (err) {
-              toastr.error(`번역 실패: ${err.message}`);
-              trBtn.textContent = "🌐 번역";
-            } finally {
-              trBtn.disabled = false;
-            }
-          });
-
-          const doSave = async (applyNow, btnEl) => {
-            btnEl.disabled = true;
-            try {
-              await createPersonaFromRecommendation(
-                item.name_en || `Persona ${idx + 1}`,
-                item.description_en || "",
-                item.title_ko || "",
-                applyNow
-              );
-              toastr.success(
-                applyNow
-                  ? `'${item.name_en}' 페르소나를 생성하고 바로 적용했어요!`
-                  : `'${item.name_en}' 페르소나를 저장했어요!`
-              );
-            } catch (err) {
-              toastr.error(err.message);
-            } finally {
-              btnEl.disabled = false;
-            }
-          };
-
-          card.querySelector(".csom_p_save").addEventListener("click", (e) => doSave(false, e.currentTarget));
-          card.querySelector(".csom_p_apply").addEventListener("click", (e) => doSave(true, e.currentTarget));
-          personaList.appendChild(card);
-          if (s.autoTranslate) {
-            trBtn.click();
-          }
-        });
+        cState.personas = arr.slice(0, 3);
+        if (liveUI?.chid === chid && liveUI.personaList) {
+          liveUI.personaStatus.textContent = "✅ 페르소나 페어링 3종이 준비되었습니다!";
+          liveUI.renderPersonaCards(cState.personas);
+        }
+        notifySommelierDone("페르소나 3종 추천", chid, "persona");
       } catch (err) {
-        personaStatus.textContent = `⚠️ 오류: ${err.message}`;
+        if (liveUI?.chid === chid && liveUI.personaStatus) {
+          liveUI.personaStatus.textContent = `⚠️ 오류: ${err.message}`;
+        }
       } finally {
-        personaBtn.disabled = false;
+        cState.personaRunning = false;
+        if (liveUI?.chid === chid && liveUI.personaBtn) {
+          liveUI.personaBtn.disabled = false;
+        }
       }
     });
 
@@ -1140,9 +1284,28 @@ Return ONLY a valid JSON array of 3 objects:
       });
     });
 
+    liveUI = {
+      chid,
+      xrayOut,
+      xrayBtn,
+      remixStatus,
+      remixResultBox,
+      remixSummary,
+      remixBtn,
+      remixTrBtn,
+      personaStatus,
+      personaList,
+      personaBtn,
+      renderPersonaCards,
     };
 
-    renderCharacterContent(selectedChid);
+    if (forceTab) {
+      const targetBtn = dynamicBody.querySelector(`.csom_tab_btn[data-tab="${forceTab}"]`);
+      targetBtn?.click();
+    }
+    };
+
+    renderCharacterContent(selectedChid, initialTab);
     charSelect.addEventListener("change", () => {
       renderCharacterContent(Number(charSelect.value));
     });
@@ -1154,6 +1317,7 @@ Return ONLY a valid JSON array of 3 objects:
       okButton: "닫기",
     });
   } finally {
+    liveUI = null;
     isModalOpen = false;
   }
 }
@@ -1175,8 +1339,7 @@ async function selfUpdateExtension() {
     if (data?.isUpToDate) {
       toastr.info("이미 최신 버전이에요!");
     } else {
-      toastr.success("업데이트 완료! 잠시 후 새로고침합니다.");
-      setTimeout(() => location.reload(), 900);
+      toastr.success("업데이트 완료! 새로고침하면 적용됩니다.");
     }
   } catch (err) {
     toastr.error(err.message);
