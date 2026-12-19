@@ -590,12 +590,12 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
             <div class="csom_char_sub" style="margin-top:4px;">
               <span id="csom_token_badge">토큰 계산 중...</span>
               <span id="csom_lore_badge">· 로어북: 없음</span>
-              <span id="csom_greet_badge">· 오프닝 0개</span>
+              <span id="csom_greet_badge">· 그리팅 0개</span>
             </div>
           </div>
         </div>
         <div class="csom_profile_bar">
-          <label class="csom_row" style="gap:6px;" title="감별·개조·페르소나·오프닝 결과를 자동으로 한국어 번역합니다">
+          <label class="csom_row" style="gap:6px;" title="감별·개조·페르소나·그리팅 결과를 자동으로 한국어 번역합니다">
             <input id="csom_auto_translate" type="checkbox" class="csom_switch" ${s.autoTranslate ? "checked" : ""} />
             <span class="csom_label" style="font-size:12px;">🌐 자동 번역</span>
           </label>
@@ -603,7 +603,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
         </div>
       </div>
       <div id="csom_auto_tr_hint" style="font-size:11.5px; opacity:0.8; padding:0 2px; line-height:1.45;">
-        💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다.<br>
+        💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·그리팅까지 미리 번역해 대기시간을 줄여줍니다.<br>
         ⏳ <b>돌리는 중에 팝업을 닫고 채팅하셔도 뒤에서 계속 진행돼요!</b> 완료되면 알림음+토스트를 띄워드리고, 결과는 캐릭터별로 자동 저장됩니다.
       </div>
       <div id="csom_dynamic_body" style="display:flex; flex-direction:column; gap:12px;"></div>
@@ -636,7 +636,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
       if (autoTrHint) {
         const bgLine = "<br>⏳ <b>돌리는 중에 팝업을 닫고 채팅하셔도 뒤에서 계속 진행돼요!</b> 완료되면 알림음+토스트를 띄워드리고, 결과는 캐릭터별로 자동 저장됩니다.";
         autoTrHint.innerHTML = s.autoTranslate
-          ? `💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다.${bgLine}`
+          ? `💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·그리팅까지 미리 번역해 대기시간을 줄여줍니다.${bgLine}`
           : `💡 <b>자동 번역 OFF:</b> 필요한 항목만 🌐 번역 버튼을 눌러 토큰을 아낄 수 있어요.${bgLine}`;
       }
     };
@@ -676,7 +676,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
       wrapper.querySelector("#csom_header_avatar").src = avatarSrc;
       wrapper.querySelector("#csom_token_badge").textContent = "토큰 계산 중...";
       wrapper.querySelector("#csom_lore_badge").textContent = `· 로어북: ${worldName}`;
-      wrapper.querySelector("#csom_greet_badge").textContent = `· 오프닝 ${greetings.length}개`;
+      wrapper.querySelector("#csom_greet_badge").textContent = `· 그리팅 ${greetings.length}개`;
       switchCharBtn.style.display = chid === Number(this_chid) ? "none" : "inline-flex";
 
       computeTokenEstimate(char).then((cnt) => {
@@ -693,7 +693,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
         <button type="button" class="csom_tab_btn active" data-tab="xray">🔍 X-레이 감별</button>
         <button type="button" class="csom_tab_btn" data-tab="remix">🛠️ 캐시트 개조</button>
         <button type="button" class="csom_tab_btn" data-tab="persona">🪪 페르소나</button>
-        <button type="button" class="csom_tab_btn" data-tab="greetings">📖 오프닝 (${greetings.length})</button>
+        <button type="button" class="csom_tab_btn" data-tab="greetings">📖 그리팅 (${greetings.length})</button>
       </div>
 
       <!-- TAB 1: X-RAY -->
@@ -752,7 +752,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
           <div class="csom_row">
             <label class="csom_row" style="gap:8px;">
               <input id="csom_remix_firstmes" type="checkbox" class="csom_switch" checked />
-              <span class="csom_label">첫 인사말(오프닝)도 같이 맞추기</span>
+              <span class="csom_label">첫 인사말(그리팅)도 같이 맞추기</span>
             </label>
             <button id="csom_run_remix" type="button" class="menu_button csom_primary_btn">✨ 개조 미리보기</button>
           </div>
@@ -810,13 +810,13 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
         <div id="csom_greetings_list" style="display:flex; flex-direction:column; gap:8px;">
           ${
             greetings.length === 0
-              ? `<div class="csom_output">등록된 오프닝이 없습니다.</div>`
+              ? `<div class="csom_output">등록된 그리팅이 없습니다.</div>`
               : greetings
                   .map(
                     (g, i) => `
                   <div class="csom_item_card">
                     <div class="csom_item_head">
-                      <span class="csom_item_title">${i === 0 ? "⭐ 기본 오프닝 (#0)" : `대체 오프닝 (#${i})`}</span>
+                      <span class="csom_item_title">${i === 0 ? "⭐ 기본 그리팅 (#0)" : `대체 그리팅 (#${i})`}</span>
                       <div style="display:flex; gap:6px; flex-wrap:wrap;">
                         <button type="button" class="menu_button csom_mini_btn csom_gr_zoom_btn" data-idx="${i}">🔍 크게 보기</button>
                         <button type="button" class="menu_button csom_mini_btn csom_gr_tr_btn" data-idx="${i}">🌐 번역</button>
@@ -1416,7 +1416,7 @@ Return ONLY a valid JSON array of 3 objects:
       btn.addEventListener("click", () => {
         const idx = Number(btn.dataset.idx);
         const box = dynamicBody.querySelector(`#csom_gr_text_${idx}`);
-        showLargeTextPopup(idx === 0 ? "⭐ 기본 오프닝 (#0)" : `대체 오프닝 (#${idx})`, box?.textContent || "");
+        showLargeTextPopup(idx === 0 ? "⭐ 기본 그리팅 (#0)" : `대체 그리팅 (#${idx})`, box?.textContent || "");
       });
     });
     const translateGreeting = async (btn) => {
@@ -1486,7 +1486,7 @@ Return ONLY a valid JSON array of 3 objects:
     };
 
     if (s.autoTranslate) {
-      // 오프닝 탭 클릭 시에도 아직 번역 안 된 오프닝이 있으면 자동 번역
+      // 그리팅 탭 클릭 시에도 아직 번역 안 된 그리팅이 있으면 자동 번역
       dynamicBody.querySelector('.csom_tab_btn[data-tab="greetings"]')?.addEventListener("click", () => {
         if (s.autoTranslate) triggerAutoFieldsAndGreetings();
       });
@@ -1505,10 +1505,10 @@ Return ONLY a valid JSON array of 3 objects:
           }
           await saveChatConditional();
           await reloadCurrentChat();
-          toastr.success(`#${idx} 오프닝으로 변경했어요!`);
+          toastr.success(`#${idx} 그리팅으로 변경했어요!`);
         } else {
           await navigator.clipboard?.writeText(chosen).catch(() => {});
-          toastr.info("이미 대화가 진행 중이어서 선택한 오프닝을 클립보드에 복사했어요. 새 채팅에서 바로 붙여넣거나 스와이프로 고를 수 있어요!");
+          toastr.info("이미 대화가 진행 중이어서 선택한 그리팅을 클립보드에 복사했어요. 새 채팅에서 바로 붙여넣거나 스와이프로 고를 수 있어요!");
         }
       });
     });
@@ -1602,8 +1602,8 @@ function syncWandMenu() {
   item.className = "list-group-item flex-container flexGap5 interactable";
   item.tabIndex = 0;
   item.innerHTML = `
-    <div class="fa-solid fa-wine-glass extensionsMenuExtensionButton"></div>
-    <span>🍷 캐릭터 소믈리에</span>
+    <div class="extensionsMenuExtensionButton" style="width:1.25em; text-align:center;">🍷</div>
+    <span>캐릭터 소믈리에</span>
   `;
   item.addEventListener("click", () => {
     document.getElementById("extensionsMenuButton")?.click();
