@@ -598,7 +598,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
       dynamicBody.innerHTML = `
       <div class="csom_tabs">
         <button type="button" class="csom_tab_btn active" data-tab="xray">🔍 X-레이 감별</button>
-        <button type="button" class="csom_tab_btn" data-tab="remix">🛠️ 취향 개조</button>
+        <button type="button" class="csom_tab_btn" data-tab="remix">🛠️ 캐시트 개조</button>
         <button type="button" class="csom_tab_btn" data-tab="persona">🪪 페르소나</button>
         <button type="button" class="csom_tab_btn" data-tab="greetings">📖 오프닝 (${greetings.length})</button>
       </div>
@@ -645,14 +645,14 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
       <!-- TAB 2: REMIX -->
       <div class="csom_panel" data-panel="remix">
         <div class="csom_box">
-          <div class="csom_label">빠른 원클릭 개조 (누르면 요청 칸에 들어갑니다)</div>
+          <div class="csom_label">빠른 원클릭 요청 (누르면 켜지고, 다시 누르면 취소됩니다)</div>
           <div class="csom_chips">
             <button type="button" class="csom_chip" data-preset="유저({{user}})와 캐릭터({{char}})의 기존 구면/연인/적대 관계를 지우고, 오늘 처음 만나는 완전 초면 상태로 수정해 줘.">🤝 첫 만남으로 리셋</button>
             <button type="button" class="csom_chip" data-preset="캐릭터 시트에 적힌 유저({{user}})의 외모·성별·직업·나이 강제 설정을 모두 지워서 어떤 페르소나를 써도 자연스럽게 바꿔줘.">🧹 유저 설정 비우기</button>
-            <button type="button" class="csom_chip" data-preset="캐릭터({{char}})가 유저({{user}})에게 지나치게 강압적이거나 적대적인 부분을 조금 부드럽고 여지 있는 태도로 순화해 줘.">🕊️ 강압·적대 관계 순화</button>
             <button type="button" class="csom_chip" data-preset="유저({{user}})와 캐릭터({{char}})의 관계를 서로 싫어하고 날을 세우며 티격태격 부딪히는 혐관(적대·라이벌) 관계로 수정해 줘.">💢 혐관으로 바꾸기</button>
+            <button type="button" class="csom_chip" data-preset="캐릭터({{char}})가 유저({{user}})에게 지나치게 강압적이거나 적대적인 부분을 조금 부드럽고 여지 있는 태도로 순화해 줘.">🕊️ 강압·적대 순화</button>
           </div>
-          <textarea id="csom_remix_prompt" class="text_pole csom_textarea" placeholder="원하는 개조 방향을 한국어로 편하게 적어주세요. (예: 유저랑 소꿉친구 말고 같은 카페 단골로 바꿔줘)"></textarea>
+          <textarea id="csom_remix_prompt" class="text_pole csom_textarea" placeholder="캐시트에서 고치고 싶은 부분을 한국어로 편하게 적어주세요! (성격·말투·직업·세계관·유저와의 관계 등 무엇이든 OK)"></textarea>
           <div class="csom_row">
             <label class="csom_row" style="gap:8px;">
               <input id="csom_remix_firstmes" type="checkbox" class="csom_switch" checked />
@@ -670,6 +670,19 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
           </div>
           <div id="csom_remix_summary" class="csom_output"></div>
           <div id="csom_remix_ko_preview" class="csom_pre" style="display:none;"></div>
+          <details class="csom_box" style="padding:8px;">
+            <summary class="csom_label" style="cursor:pointer; font-size:12.5px;">✏️ 수정된 캐시트 직접 다듬기 (저장 전 미세 수정)</summary>
+            <div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">
+              <label class="csom_label" style="font-size:11.5px;">Description</label>
+              <textarea id="csom_edit_desc" class="text_pole csom_textarea"></textarea>
+              <label class="csom_label" style="font-size:11.5px;">Personality</label>
+              <textarea id="csom_edit_pers" class="text_pole csom_textarea" style="min-height:48px;"></textarea>
+              <label class="csom_label" style="font-size:11.5px;">Scenario</label>
+              <textarea id="csom_edit_scen" class="text_pole csom_textarea" style="min-height:48px;"></textarea>
+              <label class="csom_label" style="font-size:11.5px;">First Message</label>
+              <textarea id="csom_edit_first" class="text_pole csom_textarea"></textarea>
+            </div>
+          </details>
           <div class="csom_btn_row">
             <button id="csom_save_clone" type="button" class="menu_button csom_primary_btn">📋 복제본으로 새로 저장 (안전 추천)</button>
             <button id="csom_save_overwrite" type="button" class="menu_button">✏️ 현재 캐릭터에 덮어쓰기</button>
@@ -888,6 +901,24 @@ ${lore || "(None)"}`;
     const remixSummary = dynamicBody.querySelector("#csom_remix_summary");
     const remixKoPreview = dynamicBody.querySelector("#csom_remix_ko_preview");
     const remixFirstChk = dynamicBody.querySelector("#csom_remix_firstmes");
+    const editDesc = dynamicBody.querySelector("#csom_edit_desc");
+    const editPers = dynamicBody.querySelector("#csom_edit_pers");
+    const editScen = dynamicBody.querySelector("#csom_edit_scen");
+    const editFirst = dynamicBody.querySelector("#csom_edit_first");
+
+    const syncEditFieldsFromRemix = (rm) => {
+      if (!rm) return;
+      if (editDesc) editDesc.value = rm.description || "";
+      if (editPers) editPers.value = rm.personality || "";
+      if (editScen) editScen.value = rm.scenario || "";
+      if (editFirst) editFirst.value = rm.first_mes || "";
+    };
+    const readEditedRemix = () => ({
+      description: editDesc ? editDesc.value : pendingRemix?.description || "",
+      personality: editPers ? editPers.value : pendingRemix?.personality || "",
+      scenario: editScen ? editScen.value : pendingRemix?.scenario || "",
+      first_mes: editFirst ? editFirst.value : pendingRemix?.first_mes || "",
+    });
 
     if (cState.remixInstruction) remixInput.value = cState.remixInstruction;
     if (cState.remixRunning) {
@@ -896,6 +927,7 @@ ${lore || "(None)"}`;
     } else if (cState.pendingRemix) {
       remixSummary.textContent = cState.remixSummary || "수정이 완료되었습니다!";
       remixResultBox.style.display = "flex";
+      syncEditFieldsFromRemix(cState.pendingRemix);
       if (cState.remixKo) {
         remixKoPreview.textContent = cState.remixKo;
         remixKoPreview.style.display = "block";
@@ -964,6 +996,7 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
 
         if (liveUI?.chid === chid && liveUI.remixResultBox) {
           liveUI.remixSummary.textContent = cState.remixSummary;
+          liveUI.syncEditFieldsFromRemix?.(cState.pendingRemix);
           liveUI.remixResultBox.style.display = "flex";
           liveUI.remixStatus.textContent = "✅ 미리보기 준비 완료! 아래에서 복제 저장 또는 덮어쓰기를 선택하세요.";
           if (s.autoTranslate) {
@@ -1007,7 +1040,7 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
       saveCloneBtn.disabled = true;
       remixStatus.textContent = "📋 복제본 생성 중...";
       try {
-        await duplicateAndSaveCharacter(char.avatar, pendingRemix);
+        await duplicateAndSaveCharacter(char.avatar, readEditedRemix());
         toastr.success("복제본으로 안전하게 저장하고 전환했어요!");
         remixStatus.textContent = "🎉 복제본 저장 완료! 새 캐릭터로 전환되었습니다.";
       } catch (err) {
@@ -1029,7 +1062,7 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
       saveOverwriteBtn.disabled = true;
       remixStatus.textContent = "✏️ 저장 중...";
       try {
-        await mergeCharacterAttributes(char.avatar, pendingRemix);
+        await mergeCharacterAttributes(char.avatar, readEditedRemix());
         await getCharacters();
         await selectCharacterById(chid);
         toastr.success("현재 캐릭터에 반영되었습니다!");
@@ -1291,6 +1324,7 @@ Return ONLY a valid JSON array of 3 objects:
       remixStatus,
       remixResultBox,
       remixSummary,
+      syncEditFieldsFromRemix,
       remixBtn,
       remixTrBtn,
       personaStatus,
