@@ -256,6 +256,12 @@
   background: rgba(159, 60, 92, 0.22);
 }
 
+.csom_chip.active {
+  background: rgba(159, 60, 92, 0.34);
+  border-color: rgba(214, 102, 138, 0.85);
+  font-weight: 600;
+}
+
 .csom_item_card {
   padding: 11px;
   border-radius: 9px;

@@ -447,6 +447,9 @@ async function openSommelierModal() {
           <select id="csom_modal_profile" class="text_pole"></select>
         </div>
       </div>
+      <div id="csom_auto_tr_hint" style="font-size:11.5px; opacity:0.8; padding:0 2px;">
+        💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다.
+      </div>
       <div id="csom_dynamic_body" style="display:flex; flex-direction:column; gap:12px;"></div>
     `;
 
@@ -472,9 +475,19 @@ async function openSommelierModal() {
 
     // Profile select & auto-translate sync
     const autoTrChk = wrapper.querySelector("#csom_auto_translate");
+    const autoTrHint = wrapper.querySelector("#csom_auto_tr_hint");
+    const syncAutoTrHint = () => {
+      if (autoTrHint) {
+        autoTrHint.innerHTML = s.autoTranslate
+          ? "💡 <b>자동 번역 ON:</b> 감별·개조·페르소나를 돌릴 때 뒤에서 원문·오프닝까지 미리 번역해 대기시간을 줄여줍니다."
+          : "💡 <b>자동 번역 OFF:</b> 필요한 항목만 🌐 번역 버튼을 눌러 토큰을 아낄 수 있어요.";
+      }
+    };
+    syncAutoTrHint();
     autoTrChk.addEventListener("change", () => {
       s.autoTranslate = autoTrChk.checked;
       saveSettings();
+      syncAutoTrHint();
     });
     const modalProfile = wrapper.querySelector("#csom_modal_profile");
     populateProfileSelect(modalProfile);
@@ -761,14 +774,24 @@ ${lore || "(None)"}`;
       btn.addEventListener("click", () => translateField(btn));
     });
 
-    // TAB 2: Remix
-    const remixInput = wrapper.querySelector("#csom_remix_prompt");
-    wrapper.querySelectorAll(".csom_chip").forEach((chip) => {
+    // TAB 2: Remix (toggleable preset chips)
+    const remixInput = dynamicBody.querySelector("#csom_remix_prompt");
+    dynamicBody.querySelectorAll(".csom_chip").forEach((chip) => {
       chip.addEventListener("click", () => {
         const preset = chip.dataset.preset;
-        remixInput.value = remixInput.value.trim()
-          ? `${remixInput.value.trim()}\n${preset}`
-          : preset;
+        const lines = remixInput.value
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const existsIdx = lines.indexOf(preset);
+        if (existsIdx !== -1) {
+          lines.splice(existsIdx, 1);
+          chip.classList.remove("active");
+        } else {
+          lines.push(preset);
+          chip.classList.add("active");
+        }
+        remixInput.value = lines.join("\n");
       });
     });
 
@@ -919,21 +942,24 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
         const hint = personaHint.value.trim();
         const sys = `You are a 'Character Sommelier' pairing user personas with a roleplay character.
 Recommend 3 distinct, fun, high-chemistry user persona concepts tailored to this character's world, tone, and dynamic.
-CRITICAL: Strictly respect the current relationship/status between {{user}} and {{char}} written in Description/Scenario/First Message (for example, if they are strangers meeting for the first time, ALL 3 personas MUST be strangers/first-meeting compatible — NEVER invent a pre-existing friendship, colleague, or lover history that contradicts the card!).
-${hint ? `Subtly incorporate the user's optional preference: "${hint}".` : ""}
+CRITICAL RULES (MUST OBEY):
+1. First check whether {{user}} and {{char}} are strangers (first meeting) or already acquainted in Description/Personality/Scenario/First Message. If they are strangers / meeting for the first time, ALL 3 personas MUST be 100% strangers with NO prior acquaintance, shared past, or pre-existing colleague/friend/lover ties.
+2. In "description_en", describe ONLY the user persona's own appearance, personality, vibe, and independent occupation/background. NEVER mention {{char}}'s name or invent a shared history with {{char}} inside the persona description.
+${hint ? `3. Subtly incorporate the user's optional preference: "${hint}".` : ""}
 Return ONLY a valid JSON array of 3 objects:
 [
   {
     "title_ko": "짧은 한글 컨셉 제목 (예: 호기심 많은 낯선 여행자)",
     "concept_ko": "왜 이 캐릭터와 케미가 좋은지 한국어 2줄 설명",
     "name_en": "Short English Persona Name (e.g. Elena)",
-    "description_en": "Concise, vivid English persona description (3-5 sentences: appearance, vibe, background, personality) ready for SillyTavern Persona without contradicting the card's relationship."
+    "description_en": "Concise, vivid English persona description (3-5 sentences: appearance, vibe, independent background, personality) ready for SillyTavern Persona."
   }
 ]`;
         const activeDesc = pendingRemix ? pendingRemix.description : fields.desc;
+        const activePers = pendingRemix ? pendingRemix.personality : fields.pers;
         const activeScen = pendingRemix ? pendingRemix.scenario : fields.scen;
         const activeFirst = pendingRemix ? pendingRemix.first_mes : fields.first;
-        const prompt = `Character: ${char.name}\n[Description]\n${activeDesc}\n[Scenario]\n${activeScen}\n[First Message]\n${activeFirst.slice(0, 800)}`;
+        const prompt = `Character: ${char.name}\n[Description]\n${activeDesc}\n[Personality]\n${activePers}\n[Scenario]\n${activeScen}\n[First Message]\n${activeFirst.slice(0, 1800)}`;
         const raw = await callAI(sys, prompt, { temperature: 0.65, maxTokens: 2800 });
         const arr = extractJsonObject(raw);
         if (!Array.isArray(arr) || arr.length === 0) {
