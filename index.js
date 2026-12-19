@@ -600,6 +600,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
             <span class="csom_label" style="font-size:12px;">🌐 자동 번역</span>
           </label>
           <select id="csom_modal_profile" class="text_pole"></select>
+          <button id="csom_fullscreen_btn" type="button" class="menu_button csom_mini_btn" title="창 크게 보기 / 원래 크기">⛶ 전체화면</button>
         </div>
       </div>
       <div id="csom_auto_tr_hint" style="font-size:11.5px; opacity:0.8; padding:0 2px; line-height:1.45;">
@@ -646,6 +647,14 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
       saveSettings();
       syncAutoTrHint();
     });
+    const fullscreenBtn = wrapper.querySelector("#csom_fullscreen_btn");
+    fullscreenBtn.addEventListener("click", () => {
+      const popupEl = wrapper.closest(".popup, dialog");
+      if (!popupEl) return;
+      const isFull = popupEl.classList.toggle("csom_fullscreen");
+      fullscreenBtn.textContent = isFull ? "🗗 원래 크기" : "⛶ 전체화면";
+    });
+
     const modalProfile = wrapper.querySelector("#csom_modal_profile");
     populateProfileSelect(modalProfile);
     modalProfile.addEventListener("change", () => {

@@ -262,6 +262,18 @@
   font-weight: 600;
 }
 
+.popup.csom_fullscreen,
+dialog.csom_fullscreen {
+  width: 98vw !important;
+  max-width: 98vw !important;
+  height: 94vh !important;
+  max-height: 94vh !important;
+}
+
+.csom_fullscreen .csom_pre {
+  max-height: 60vh;
+}
+
 .csom_item_card {
   padding: 11px;
   border-radius: 9px;
