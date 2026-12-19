@@ -594,13 +594,13 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
             </div>
           </div>
         </div>
-        <div class="csom_profile_bar">
+        <div class="csom_profile_bar" style="width:100%;">
           <label class="csom_row" style="gap:6px;" title="감별·개조·페르소나·그리팅 결과를 자동으로 한국어 번역합니다">
             <input id="csom_auto_translate" type="checkbox" class="csom_switch" ${s.autoTranslate ? "checked" : ""} />
             <span class="csom_label" style="font-size:12px;">🌐 자동 번역</span>
           </label>
-          <select id="csom_modal_profile" class="text_pole"></select>
-          <button id="csom_fullscreen_btn" type="button" class="menu_button csom_mini_btn" title="창 크게 보기 / 원래 크기">⛶ 전체화면</button>
+          <select id="csom_modal_profile" class="text_pole" style="flex:1 1 130px; min-width:0;"></select>
+          <button id="csom_fullscreen_btn" type="button" class="menu_button csom_mini_btn csom_primary_btn" title="창 크게 보기 / 원래 크기">⛶ 크게 보기</button>
         </div>
       </div>
       <div id="csom_auto_tr_hint" style="font-size:11.5px; opacity:0.8; padding:0 2px; line-height:1.45;">
@@ -652,7 +652,7 @@ async function openSommelierModal(initialChid = null, initialTab = null) {
       const popupEl = wrapper.closest(".popup, dialog");
       if (!popupEl) return;
       const isFull = popupEl.classList.toggle("csom_fullscreen");
-      fullscreenBtn.textContent = isFull ? "🗗 원래 크기" : "⛶ 전체화면";
+      fullscreenBtn.textContent = isFull ? "🗗 원래 크기" : "⛶ 크게 보기";
     });
 
     const modalProfile = wrapper.querySelector("#csom_modal_profile");
