@@ -15,8 +15,18 @@
   border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
 }
 
+.csom_modal .menu_button {
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+  width: auto !important;
+  min-width: fit-content !important;
+  padding: 6px 11px !important;
+  line-height: 1.3 !important;
+}
+
 .csom_row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -203,14 +213,27 @@
 
 .csom_output {
   font-size: 13.5px;
-  line-height: 1.6;
-  white-space: pre-wrap;
+  line-height: 1.65;
   word-break: break-word;
   padding: 12px;
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.18);
   border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.1));
   min-height: 70px;
+}
+
+.csom_output p {
+  margin: 5px 0;
+}
+
+.csom_output ul,
+.csom_output ol {
+  margin: 4px 0 8px 0;
+  padding-left: 18px;
+}
+
+.csom_output li {
+  margin: 3px 0;
 }
 
 .csom_chips {

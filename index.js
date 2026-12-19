@@ -12,6 +12,7 @@ import {
   chat,
   saveChatConditional,
   reloadCurrentChat,
+  messageFormatting,
 } from "../../../../script.js";
 import { initPersona, getUserAvatars, setUserAvatar } from "../../../personas.js";
 import { loadWorldInfo } from "../../../world-info.js";
@@ -23,6 +24,7 @@ const DEFAULT_SETTINGS = {
   showInWandMenu: true,
   profileId: "",
   spoilerFree: true,
+  autoTranslate: true,
 };
 
 let isModalOpen = false;
@@ -207,10 +209,22 @@ async function callAI(systemPrompt, userPrompt, { onDelta, temperature = 0.35, m
   return text;
 }
 
+function renderMarkdownHtml(el, text) {
+  if (!el) return;
+  try {
+    el.innerHTML =
+      typeof messageFormatting === "function"
+        ? messageFormatting(text, "", false, false, null)
+        : escapeHtml(text).replace(/\n/g, "<br>");
+  } catch {
+    el.textContent = text;
+  }
+}
+
 async function translateToKorean(text) {
   const sys =
-    "You are a natural Korean literary translator for character cards and roleplay openings. Translate the English text into smooth, natural Korean while keeping formatting, line breaks, and {{char}}/{{user}} placeholders intact. Output ONLY the Korean translation.";
-  return callAI(sys, text, { temperature: 0.2, maxTokens: 2800 });
+    "You are a natural Korean literary translator for character cards and roleplay openings.\nTranslate the English text into smooth, natural Korean while keeping formatting, line breaks, and {{char}}/{{user}} placeholders intact.\nCRITICAL: Output ONLY the Korean translation. NEVER include, repeat, or echo the original English sentences or paragraphs.";
+  return callAI(sys, text, { temperature: 0.2, maxTokens: 6144 });
 }
 
 function extractJsonObject(raw) {
@@ -426,6 +440,10 @@ async function openSommelierModal() {
           </div>
         </div>
         <div class="csom_profile_bar">
+          <label class="csom_row" style="gap:6px;" title="감별·개조·페르소나·오프닝 결과를 자동으로 한국어 번역합니다">
+            <input id="csom_auto_translate" type="checkbox" class="csom_switch" ${s.autoTranslate ? "checked" : ""} />
+            <span class="csom_label" style="font-size:12px;">🌐 자동 번역</span>
+          </label>
           <select id="csom_modal_profile" class="text_pole"></select>
         </div>
       </div>
@@ -452,7 +470,12 @@ async function openSommelierModal() {
       toastr.success(`'${characters[selectedChid]?.name}' 채팅방으로 이동했어요!`);
     });
 
-    // Profile select sync
+    // Profile select & auto-translate sync
+    const autoTrChk = wrapper.querySelector("#csom_auto_translate");
+    autoTrChk.addEventListener("change", () => {
+      s.autoTranslate = autoTrChk.checked;
+      saveSettings();
+    });
     const modalProfile = wrapper.querySelector("#csom_modal_profile");
     populateProfileSelect(modalProfile);
     modalProfile.addEventListener("change", () => {
@@ -637,9 +660,13 @@ async function openSommelierModal() {
     // TAB 1: X-Ray
     const xrayBtn = dynamicBody.querySelector("#csom_run_xray");
     const xrayOut = dynamicBody.querySelector("#csom_xray_out");
+    let triggerAutoFieldsAndGreetings = () => {};
     xrayBtn.addEventListener("click", async () => {
       xrayBtn.disabled = true;
       xrayOut.textContent = "🍷 캐릭터 시음을 준비하고 있어요...";
+      if (s.autoTranslate) {
+        triggerAutoFieldsAndGreetings();
+      }
       try {
         const lore = await collectLorebookSummary(char);
         const spoilerRule = s.spoilerFree
@@ -649,11 +676,11 @@ async function openSommelierModal() {
 ${spoilerRule}
 
 반드시 아래 5개 항목을 이모지와 함께 작성하세요:
-🍷 한 줄 시음평: (이 캐릭터의 핵심 매력과 분위기 한 문장)
-🎭 성격 · 말투: (핵심 성격 3가지, 말투 특징)
-🌍 세계관 · 배경: (시대/장소/상황 요약)
-🤝 유저와의 현재 관계: (초면인지, 이미 연인/적/지인 등 관계가 박혀있는지, 유저 강제 설정이 있는지 꼭 짚어주세요!)
-⚙️ 특수 요소: (상태창, 시스템 규칙, 트리거 등 특이사항 유무)`;
+🍷 **한 줄 시음평:** (이 캐릭터의 핵심 매력과 분위기 한 문장)
+🎭 **성격 · 말투:** (핵심 성격 3가지, 말투 특징)
+🌍 **세계관 · 배경:** (시대/장소/상황 요약)
+🤝 **유저와의 현재 관계:** (초면인지, 이미 연인/적/지인 등 관계가 박혀있는지, 유저 강제 설정이 있는지 꼭 짚어주세요!)
+⚙️ **특수 요소:** (상태창, 시스템 규칙, 트리거 등 특이사항 유무)`;
 
         const prompt = `Character Name: ${char.name}
 [Description]
@@ -673,10 +700,10 @@ ${lore || "(None)"}`;
 
         await callAI(sys, prompt, {
           onDelta: (full) => {
-            xrayOut.textContent = full;
+            renderMarkdownHtml(xrayOut, full);
           },
           temperature: 0.35,
-          maxTokens: 1800,
+          maxTokens: 2200,
         });
       } catch (err) {
         xrayOut.textContent = `⚠️ 오류: ${err.message}`;
@@ -696,41 +723,42 @@ ${lore || "(None)"}`;
         showLargeTextPopup(btn.dataset.title || "원문 보기", box?.textContent || "");
       });
     });
+    const translateField = async (btn) => {
+      const key = btn.dataset.key;
+      const box = dynamicBody.querySelector(`#csom_field_${key}`);
+      const orig = fieldOriginalMap[key];
+      if (!orig) return;
+
+      if (fieldStateMap[key] === "ko" && fieldTranslatedMap[key]) {
+        box.textContent = orig;
+        fieldStateMap[key] = "en";
+        btn.textContent = "🌐 번역";
+        return;
+      }
+      if (fieldTranslatedMap[key]) {
+        box.textContent = fieldTranslatedMap[key];
+        fieldStateMap[key] = "ko";
+        btn.textContent = "🔤 원문";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "번역 중...";
+      try {
+        const ko = await translateToKorean(orig);
+        fieldTranslatedMap[key] = ko;
+        fieldStateMap[key] = "ko";
+        box.textContent = ko;
+        btn.textContent = "🔤 원문";
+      } catch (err) {
+        toastr.error(`번역 실패: ${err.message}`);
+        btn.textContent = "🌐 번역";
+      } finally {
+        btn.disabled = false;
+      }
+    };
     dynamicBody.querySelectorAll(".csom_tr_field_btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const key = btn.dataset.key;
-        const box = wrapper.querySelector(`#csom_field_${key}`);
-        const orig = fieldOriginalMap[key];
-        if (!orig) return;
-
-        if (fieldStateMap[key] === "ko" && fieldTranslatedMap[key]) {
-          box.textContent = orig;
-          fieldStateMap[key] = "en";
-          btn.textContent = "🌐 번역";
-          return;
-        }
-        if (fieldTranslatedMap[key]) {
-          box.textContent = fieldTranslatedMap[key];
-          fieldStateMap[key] = "ko";
-          btn.textContent = "🔤 원문";
-          return;
-        }
-
-        btn.disabled = true;
-        btn.textContent = "번역 중...";
-        try {
-          const ko = await translateToKorean(orig);
-          fieldTranslatedMap[key] = ko;
-          fieldStateMap[key] = "ko";
-          box.textContent = ko;
-          btn.textContent = "🔤 원문";
-        } catch (err) {
-          toastr.error(`번역 실패: ${err.message}`);
-          btn.textContent = "🌐 번역";
-        } finally {
-          btn.disabled = false;
-        }
-      });
+      btn.addEventListener("click", () => translateField(btn));
     });
 
     // TAB 2: Remix
@@ -808,6 +836,9 @@ ${includeFirst ? fields.first : "(Keep unchanged)"}`;
         remixSummary.textContent = parsed.summary_ko || "수정이 완료되었습니다!";
         remixResultBox.style.display = "flex";
         remixStatus.textContent = "✅ 미리보기 준비 완료! 아래에서 복제 저장 또는 덮어쓰기를 선택하세요.";
+        if (s.autoTranslate) {
+          remixTrBtn.click();
+        }
       } catch (err) {
         remixStatus.textContent = `⚠️ 오류: ${err.message}`;
       } finally {
@@ -981,6 +1012,9 @@ Return ONLY a valid JSON array of 3 objects:
           card.querySelector(".csom_p_save").addEventListener("click", (e) => doSave(false, e.currentTarget));
           card.querySelector(".csom_p_apply").addEventListener("click", (e) => doSave(true, e.currentTarget));
           personaList.appendChild(card);
+          if (s.autoTranslate) {
+            trBtn.click();
+          }
         });
       } catch (err) {
         personaStatus.textContent = `⚠️ 오류: ${err.message}`;
@@ -999,42 +1033,65 @@ Return ONLY a valid JSON array of 3 objects:
         showLargeTextPopup(idx === 0 ? "⭐ 기본 오프닝 (#0)" : `대체 오프닝 (#${idx})`, box?.textContent || "");
       });
     });
+    const translateGreeting = async (btn) => {
+      const idx = Number(btn.dataset.idx);
+      const box = dynamicBody.querySelector(`#csom_gr_text_${idx}`);
+      const orig = greetings[idx];
+      if (!orig) return;
+
+      if (grState[idx] === "ko" && grTranslated[idx]) {
+        box.textContent = orig;
+        grState[idx] = "en";
+        btn.textContent = "🌐 번역";
+        return;
+      }
+      if (grTranslated[idx]) {
+        box.textContent = grTranslated[idx];
+        grState[idx] = "ko";
+        btn.textContent = "🔤 원문";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "번역 중...";
+      try {
+        const ko = await translateToKorean(orig);
+        grTranslated[idx] = ko;
+        grState[idx] = "ko";
+        box.textContent = ko;
+        btn.textContent = "🔤 원문";
+      } catch (err) {
+        toastr.error(`번역 실패: ${err.message}`);
+        btn.textContent = "🌐 번역";
+      } finally {
+        btn.disabled = false;
+      }
+    };
     dynamicBody.querySelectorAll(".csom_gr_tr_btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const idx = Number(btn.dataset.idx);
-        const box = wrapper.querySelector(`#csom_gr_text_${idx}`);
-        const orig = greetings[idx];
-        if (!orig) return;
+      btn.addEventListener("click", () => translateGreeting(btn));
+    });
 
-        if (grState[idx] === "ko" && grTranslated[idx]) {
-          box.textContent = orig;
-          grState[idx] = "en";
-          btn.textContent = "🌐 번역";
-          return;
-        }
-        if (grTranslated[idx]) {
-          box.textContent = grTranslated[idx];
-          grState[idx] = "ko";
-          btn.textContent = "🔤 원문";
-          return;
-        }
-
-        btn.disabled = true;
-        btn.textContent = "번역 중...";
-        try {
-          const ko = await translateToKorean(orig);
-          grTranslated[idx] = ko;
-          grState[idx] = "ko";
-          box.textContent = ko;
-          btn.textContent = "🔤 원문";
-        } catch (err) {
-          toastr.error(`번역 실패: ${err.message}`);
-          btn.textContent = "🌐 번역";
-        } finally {
-          btn.disabled = false;
+    triggerAutoFieldsAndGreetings = () => {
+      dynamicBody.querySelectorAll(".csom_tr_field_btn").forEach((btn) => {
+        const key = btn.dataset.key;
+        if (fieldOriginalMap[key] && !fieldTranslatedMap[key] && !btn.disabled) {
+          translateField(btn);
         }
       });
-    });
+      dynamicBody.querySelectorAll(".csom_gr_tr_btn").forEach((btn) => {
+        const idx = Number(btn.dataset.idx);
+        if (greetings[idx] && !grTranslated[idx] && !btn.disabled) {
+          translateGreeting(btn);
+        }
+      });
+    };
+
+    if (s.autoTranslate) {
+      // 오프닝 탭 클릭 시에도 아직 번역 안 된 오프닝이 있으면 자동 번역
+      dynamicBody.querySelector('.csom_tab_btn[data-tab="greetings"]')?.addEventListener("click", () => {
+        if (s.autoTranslate) triggerAutoFieldsAndGreetings();
+      });
+    }
 
     wrapper.querySelectorAll(".csom_gr_use_btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -1092,7 +1149,8 @@ async function selfUpdateExtension() {
     if (data?.isUpToDate) {
       toastr.info("이미 최신 버전이에요!");
     } else {
-      toastr.success("업데이트 완료! 새로고침하면 적용됩니다.");
+      toastr.success("업데이트 완료! 잠시 후 새로고침합니다.");
+      setTimeout(() => location.reload(), 900);
     }
   } catch (err) {
     toastr.error(err.message);
