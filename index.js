@@ -282,7 +282,7 @@ function extractCompleteText(res) {
   );
 }
 
-async function callAI(systemPrompt, userPrompt, { onDelta, temperature = 0.35, maxTokens = 2600, signal } = {}) {
+async function callAI(systemPrompt, userPrompt, { onDelta, temperature = 0.35, maxTokens = 4096, signal, _retriedTokens = false } = {}) {
   const ctx = getContext();
   const svc = ctx?.ConnectionManagerRequestService;
   if (!svc || typeof svc.sendRequest !== "function") {
@@ -344,13 +344,37 @@ async function callAI(systemPrompt, userPrompt, { onDelta, temperature = 0.35, m
     throw abortErr;
   }
 
-  const res = await svc.sendRequest(
-    profileId,
-    messages,
-    maxTokens,
-    { stream: false, signal, extractData: true, includePreset: false, includeInstruct: false },
-    { temperature, stream: false }
-  );
+  let res;
+  try {
+    res = await svc.sendRequest(
+      profileId,
+      messages,
+      maxTokens,
+      { stream: false, signal, extractData: true, includePreset: false, includeInstruct: false },
+      { temperature, stream: false }
+    );
+  } catch (err) {
+    const msg = String(err?.message || err || "").toLowerCase();
+    const isTokenLimitOrCreditErr =
+      msg.includes("402") ||
+      msg.includes("afford") ||
+      msg.includes("credit") ||
+      msg.includes("max_tokens") ||
+      msg.includes("maximum") ||
+      msg.includes("token limit");
+    if (isTokenLimitOrCreditErr && maxTokens > 2048 && !_retriedTokens && !signal?.aborted) {
+      const reducedTokens = Math.max(2048, Math.floor(maxTokens / 2));
+      console.warn(`[${MODULE_NAME}] 토큰/크레딧 제한 감지 (maxTokens=${maxTokens}). ${reducedTokens}로 1회 자동 재시도합니다.`);
+      return callAI(systemPrompt, userPrompt, {
+        onDelta,
+        temperature,
+        maxTokens: reducedTokens,
+        signal,
+        _retriedTokens: true,
+      });
+    }
+    throw err;
+  }
   const text = extractCompleteText(res).trim();
   if (!text) {
     throw new Error("AI가 빈 응답을 반환했습니다.");
@@ -373,10 +397,62 @@ function renderMarkdownHtml(el, text) {
   }
 }
 
+function splitTextForTranslation(text, maxChunkChars = 2200) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return [];
+  if (trimmed.length <= maxChunkChars) return [trimmed];
+
+  const chunks = [];
+  let current = "";
+
+  const pushPiece = (piece, sep) => {
+    if (!piece) return;
+    if (!current) {
+      current = piece;
+    } else if (current.length + sep.length + piece.length <= maxChunkChars) {
+      current += sep + piece;
+    } else {
+      chunks.push(current);
+      current = piece;
+    }
+  };
+
+  for (const para of trimmed.split(/\n{2,}/)) {
+    if (para.length <= maxChunkChars) {
+      pushPiece(para, "\n\n");
+      continue;
+    }
+    for (const line of para.split("\n")) {
+      if (line.length <= maxChunkChars) {
+        pushPiece(line, "\n");
+        continue;
+      }
+      if (current) {
+        chunks.push(current);
+        current = "";
+      }
+      for (let i = 0; i < line.length; i += maxChunkChars) {
+        chunks.push(line.slice(i, i + maxChunkChars));
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 async function translateToKorean(text) {
   const sys =
-    "You are a natural Korean literary translator for character cards and roleplay openings.\nTranslate the English text into smooth, natural Korean while keeping formatting, line breaks, and {{char}}/{{user}} placeholders intact.\nCRITICAL: Output ONLY the Korean translation. NEVER include, repeat, or echo the original English sentences or paragraphs.";
-  return callAI(sys, text, { temperature: 0.2, maxTokens: 6144 });
+    "You are a natural Korean literary translator for character cards and roleplay openings.\nTranslate the English text into smooth, natural Korean while keeping formatting, line breaks, and {{char}}/{{user}} placeholders intact.\nTranslate the entire provided text completely without skipping or truncating any part.\nCRITICAL: Output ONLY the Korean translation. NEVER include, repeat, or echo the original English sentences or paragraphs.";
+  const chunks = splitTextForTranslation(text, 2200);
+  if (chunks.length === 0) return "";
+  if (chunks.length === 1) {
+    return callAI(sys, chunks[0], { temperature: 0.2, maxTokens: 8192 });
+  }
+  const results = [];
+  for (const chunk of chunks) {
+    results.push(await callAI(sys, chunk, { temperature: 0.2, maxTokens: 8192 }));
+  }
+  return results.join("\n\n");
 }
 
 function extractJsonObject(raw) {
@@ -924,7 +1000,7 @@ ${lore || "(None)"}`;
             }
           },
           temperature: 0.35,
-          maxTokens: 2200,
+          maxTokens: 8192,
           signal: ac.signal,
         });
         cState.xrayText = finalXray;
@@ -1122,7 +1198,7 @@ ${fields.scen}
 [Original First Message]
 ${includeFirst ? fields.first : "(Keep unchanged)"}`;
 
-        const raw = await callAI(sys, prompt, { temperature: 0.3, maxTokens: 4000, signal: ac.signal });
+        const raw = await callAI(sys, prompt, { temperature: 0.3, maxTokens: 8192, signal: ac.signal });
         const parsed = extractJsonObject(raw);
         if (!parsed || typeof parsed.description !== "string") {
           throw new Error("개조 결과를 정리하는 데 실패했어요. 다시 한 번 시도해 주세요.");
@@ -1377,7 +1453,7 @@ Return ONLY a valid JSON array of 3 objects:
         const activeScen = pendingRemix ? pendingRemix.scenario : fields.scen;
         const activeFirst = pendingRemix ? pendingRemix.first_mes : fields.first;
         const prompt = `Character: ${char.name}\n[Description]\n${activeDesc}\n[Personality]\n${activePers}\n[Scenario]\n${activeScen}\n[First Message]\n${activeFirst.slice(0, 1800)}`;
-        const raw = await callAI(sys, prompt, { temperature: 0.65, maxTokens: 2800, signal: ac.signal });
+        const raw = await callAI(sys, prompt, { temperature: 0.65, maxTokens: 6144, signal: ac.signal });
         const arr = extractJsonObject(raw);
         if (!Array.isArray(arr) || arr.length === 0) {
           throw new Error("추천 결과를 읽는 데 실패했어요. 다시 눌러주세요.");
